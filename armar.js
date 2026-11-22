@@ -27,9 +27,12 @@ const i = html.lastIndexOf('</body>');
 if (i < 0) throw new Error('No encontré </body>');
 html = html.slice(0, i) + tail + html.slice(i + '</body>'.length);
 
-fs.writeFileSync(path.join(__dirname, 'index.html'), html);
+const out = path.join(__dirname, 'index.html');
+const prev = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').replace(/\r\n/g, '\n') : '';
+if (prev === html.replace(/\r\n/g, '\n')){ console.log('Sin cambios: la versión web ya está al día'); process.exit(0); }
+fs.writeFileSync(out, html);
 
-// Versión de la caché: cambia en cada armado para que los celulares tomen la versión nueva
+// Versión de la caché: cambia solo cuando cambia la app, para que los celulares tomen la versión nueva
 const sw = fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8').replace(/const CACHE = 'buffet-[^']*';/, `const CACHE = 'buffet-${Date.now()}';`);
 fs.writeFileSync(path.join(__dirname, 'sw.js'), sw);
 console.log('Listo: index.html y sw.js actualizados');
