@@ -179,6 +179,7 @@ label.check input{width:22px;height:22px}
 .ocard .row{gap:6px;margin-top:6px}
 .badge.apagar{background:#fff3bf;color:#a65b00} .badge.pagado{background:var(--ok-bg);color:var(--ok)}
 .odraft{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.odraft.wc{grid-template-columns:1fr 1fr auto}
 .odraft input{padding:9px}
 @media (max-width:800px){
   .board{grid-template-columns:1fr}
@@ -462,7 +463,7 @@ function cartHTML(){
       <div class="qty"><button data-act="dec" data-key="${l.key}">−</button><span>${l.qty}</span><button data-act="inc" data-key="${l.key}">+</button></div>
       <div></div><div class="lsub">${l.courtesy ? '$ 0' : fmt(lineTotal(l))}</div></div>`; }).join('') || '<div class="empty">Tocá los productos para agregarlos</div>'}</div>
   <div class="cart-f">
-    ${om ? `<div class="odraft"><input type="text" id="odName" placeholder="Nombre *" value="${esc(orderDraft.name)}"><input type="tel" id="odPhone" placeholder="Teléfono (opcional)" value="${esc(orderDraft.phone)}"></div>` : ''}
+    ${om ? `<div class="odraft ${canPickContact() ? 'wc' : ''}"><input type="text" id="odName" name="name" autocomplete="name" placeholder="Nombre *" value="${esc(orderDraft.name)}"><input type="tel" id="odPhone" name="tel" autocomplete="tel" inputmode="tel" placeholder="Teléfono (opcional)" value="${esc(orderDraft.phone)}">${canPickContact() ? '<button class="btn sm" data-act="pickContact" title="Elegir de Contactos">📇</button>' : ''}</div>` : ''}
     <div class="total"><span>TOTAL</span><b>${fmt(total)}</b></div>
     ${om && cart.length && total > 0 ? `<button class="btn debt big" data-act="saveOrder">💾 Guardar · cobra al retirar</button><div class="muted" style="text-align:center;font-size:13px">o cobrar ahora:</div>` : ''}
     ${cart.length && total === 0
@@ -590,6 +591,19 @@ const activeOrders = () => (S.orders || []).filter(o => !['entregado', 'cancelad
 const orderNum = o => 'E-' + String(o.n).padStart(3, '0');
 const orderSale = o => o.saleId ? S.sales.find(x => x.id === o.saleId) : null;
 const orderItemsText = o => o.items.map(i => `${i.qty}× ${i.name}`).join(', ');
+// Contactos del celular (Android con Chrome). En iPhone Safari todavía no lo trae activado:
+// ahí ayudan los campos con autocompletar (el teclado ofrece completar con un contacto).
+const canPickContact = () => 'contacts' in navigator && 'select' in navigator.contacts;
+async function pickContact(){
+  try {
+    const [c] = await navigator.contacts.select(['name', 'tel'], {multiple:false});
+    if (!c) return;
+    if (c.name?.[0]) orderDraft.name = c.name[0];
+    if (c.tel?.[0]) orderDraft.phone = c.tel[0];
+    renderSell();
+    if (!c.tel?.[0]) toast('Ese contacto no tiene teléfono', 'warn');
+  } catch(e){ toast('No se pudo abrir Contactos', 'bad'); }
+}
 function startOrder(){ ventaCart = cart; cart = []; orderDraft = {name:'', phone:''}; view = 'nuevoEncargo'; closeModal(); $('#main').innerHTML = ''; render(); }
 function exitOrderMode(){ cart = ventaCart; ventaCart = []; orderDraft = {name:'', phone:''}; $('#main').innerHTML = ''; }
 // Registra la venta (plata) de un encargo. El stock ya se descontó al encargar, por eso no se toca acá.
@@ -1559,6 +1573,7 @@ const ACT = {
   changePay: b => changePay(b.dataset.id),
   licNew: () => licenseScreen({}, true),
   newOrder: () => startOrder(),
+  pickContact: () => pickContact(),
   cancelOrderDraft: () => { exitOrderMode(); view = 'encargos'; render(); },
   saveOrder: () => finalize(null),
   orderStatus: b => setOrderStatus(b.dataset.id, b.dataset.s),
