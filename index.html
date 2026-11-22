@@ -317,7 +317,7 @@ function licenseScreen(info, voluntary = false){
   box.innerHTML = `<div class="mbox" style="max-width:540px">
     <h3>${info.expired ? '⏰ La licencia venció' : '🔑 Activar Buffet de Eventos'}</h3>
     ${info.reason && !voluntary ? `<p style="color:var(--bad);font-weight:700">${info.reason}</p>` : ''}
-    <p>${info.expired ? 'Para seguir usando la app pedí una clave nueva.' : 'Para usar la app en esta compu necesitás una clave de activación.'} Mandale este <b>código de equipo</b> a quien te pasó la app:</p>
+    <p>${info.expired ? 'Para seguir usando la app pedí una clave nueva.' : 'Para usar la app en este equipo necesitás una clave de activación.'} Mandale este <b>código de equipo</b> a quien te pasó la app:</p>
     <div class="row" style="justify-content:center;margin:10px 0"><span class="kw" style="font-size:30px">${deviceCode()}</span><button class="btn sm" id="licCopy">Copiar</button></div>
     <label>Clave de activación</label><textarea id="licIn" rows="3" style="width:100%;padding:10px;border:1px solid #ced4da;border-radius:10px;font:14px monospace" placeholder="Pegá acá la clave que te mandaron"></textarea>
     <p id="licErr" style="color:var(--bad);font-weight:700;min-height:1em"></p>

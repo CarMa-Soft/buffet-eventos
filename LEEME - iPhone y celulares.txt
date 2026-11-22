@@ -4,7 +4,7 @@
 En el celular la app no se instala con un archivo: se abre desde una dirección web
 y se agrega a la pantalla de inicio. Queda como una app más y funciona sin conexión.
 
-Dirección de la app: (te la pasa quien te dio la app)
+Dirección de la app: https://carma-soft.github.io/buffet-eventos/
 
 
 1) INSTALAR EN IPHONE
