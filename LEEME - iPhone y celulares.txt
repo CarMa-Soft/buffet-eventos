@@ -1,0 +1,60 @@
+﻿BUFFET DE EVENTOS - Uso en iPhone (y celulares Android)
+=====================================================
+
+En el celular la app no se instala con un archivo: se abre desde una dirección web
+y se agrega a la pantalla de inicio. Queda como una app más y funciona sin conexión.
+
+Dirección de la app: (te la pasa quien te dio la app)
+
+
+1) INSTALAR EN IPHONE
+---------------------
+1. Abrí la dirección en SAFARI (tiene que ser Safari, no Chrome ni otro).
+   Hace falta internet solo esta primera vez.
+2. Tocá el botón Compartir (el cuadrado con la flecha hacia arriba).
+3. Bajá y elegí "Agregar a pantalla de inicio" y después "Agregar".
+4. Abrí la app desde el ícono "Buffet" de la pantalla de inicio (NO desde Safari).
+
+En Android: abrí la dirección en Chrome, tocá los tres puntos y "Instalar app"
+(o "Agregar a la pantalla principal").
+
+
+2) ACTIVAR
+----------
+Abrí la app desde el ícono de la pantalla de inicio. Te muestra un CÓDIGO DE EQUIPO.
+Mandáselo a quien te pasó la app y pegá la clave de activación que te devuelva.
+Importante: activala desde el ícono, no desde Safari. Safari y el ícono guardan
+los datos por separado, y la clave es para uno solo de los dos.
+
+
+3) PRIMERA CONFIGURACIÓN
+------------------------
+- Ajustes > Tickets: DESMARCÁ "Imprimir automáticamente al confirmar el pago"
+  (ver limitaciones: en el celular no imprime en la comandera).
+- Ajustes > Encargos > Avisos por WhatsApp: elegí "Abrir WhatsApp Web en el navegador"
+  (en el celular abre directamente la app de WhatsApp).
+- Cargá el nombre de la institución, el alias y tus productos, como en la compu.
+
+
+4) LIMITACIONES EN IPHONE (leer antes de usarla en un evento)
+-------------------------------------------------------------
+- NO IMPRIME EN LA COMANDERA. El iPhone no se conecta a ticketeras USB ni a las
+  Bluetooth comunes. Solo imprime en impresoras AirPrint (de hojas), mostrando el
+  cuadro de impresión cada vez. Para vender CON tickets usá una compu con Windows.
+  En el celular sirve para vender sin tickets, cobrar, llevar el stock, encargos y el cierre.
+- Los datos quedan guardados SOLO en ese celular. No se comparten con la compu ni con
+  otros celulares. Para pasarlos: Ajustes > Descargar backup y Restaurar backup.
+- Si borrás el ícono de la pantalla de inicio, o borrás los datos de Safari
+  (Ajustes del iPhone > Safari > Borrar historial y datos), se pierden los productos,
+  las ventas y la activación. Hacé un backup después de cada evento.
+- Excel, cierre en PDF, carteles y backup se descargan a la app Archivos.
+  Abrirlos o imprimirlos desde el iPhone es más incómodo que en la compu: conviene
+  pasarlos a una compu para imprimir carteles o el cierre.
+- La pantalla es chica: con muchos productos hay que deslizar. Una tablet o iPad
+  funciona más cómodo.
+- Para que tome una versión nueva, abrí la app con internet; se actualiza sola.
+
+
+5) DESINSTALAR
+--------------
+Mantené apretado el ícono "Buffet" > Eliminar app. OJO: se borran los datos (hacé un backup antes).
