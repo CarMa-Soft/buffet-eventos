@@ -61,6 +61,8 @@ main{height:calc(100vh - 60px);overflow:auto}
 .tile .nm{font-weight:700;font-size:15px}
 .tile .pr{font-weight:800;font-size:16px}
 .tile .st{font-size:12px;color:var(--muted)}
+.tile .cb{font-size:12px;font-weight:700;color:var(--ink,#333);line-height:1.25;margin:2px 0}
+.line .lc{font-size:13px;font-weight:600;color:var(--ink,#333)}
 .tile .pm{font-size:12px;font-weight:800;color:#fff;background:var(--gift);border-radius:99px;padding:1px 8px;margin:2px 0}
 .tile.low{border-color:var(--warn)} .tile.low .st{color:var(--warn);font-weight:700}
 .tile.out{opacity:.45;border-color:var(--bad)} .tile.out .st{color:var(--bad);font-weight:700}
@@ -509,12 +511,13 @@ function render(){
 }
 
 /* ============ Vender ============ */
+const comboText = pid => comboOf(pid).map(c => (+c.qty !== 1 ? fmtQ(c.qty) + '× ' : '') + esc(prod(c.pid).name)).join(' + ');
 function tileHTML(p){
   const inCart = cartQty(p.id), st = stockOf(p), out = st <= 0, low = !out && st <= p.low;
   return `<button class="tile ${out ? 'out' : low ? 'low' : ''}" data-act="add" data-id="${p.id}">
     ${inCart ? `<span class="inc">${inCart}</span>` : ''}
     <span class="em">${esc(p.emoji || catOf(p.cat).icon)}</span><span class="nm">${esc(p.name)}</span>
-    <span class="pr">${fmt(p.price)}</span>${hasPromo(p) ? `<span class="pm">🏷️ ${promoText(p)}</span>` : ''}<span class="st">${out ? 'SIN STOCK' : (low ? '⚠️ ' : '') + 'Stock: ' + st}</span></button>`;
+    ${isCombo(p.id) ? `<span class="cb">${comboText(p.id)}</span>` : ''}<span class="pr">${fmt(p.price)}</span>${hasPromo(p) ? `<span class="pm">🏷️ ${promoText(p)}</span>` : ''}<span class="st">${out ? 'SIN STOCK' : (low ? '⚠️ ' : '') + 'Stock: ' + st}</span></button>`;
 }
 function catalogHTML(){
   return catIds(S.products).map(cat => {
@@ -532,7 +535,7 @@ function cartHTML(){
   <div class="lines">${sorted.map(l => { const p = prod(l.pid); const disc = !l.courtesy && l.unit < p.price;
     return `<div class="line ${l.courtesy ? 'cortesia' : ''}" style="--cc:${catOf(p.cat).color}">
       <div data-act="editLine" data-key="${l.key}"><div class="ln">${esc(p.emoji)} ${esc(p.name)} ${l.courtesy ? '<span class="tag gift">CORTESÍA</span>' : ''}${disc ? '<span class="tag disc">PRECIO ESP.</span>' : ''}${promoApplies(l) ? `<span class="tag promo">PROMO ${promoText(p)}</span>` : ''}</div>
-        <div class="lp">${l.courtesy ? esc(l.reason || 'Sin cargo') : fmt(l.unit) + ' c/u'} · ✏️ editar</div></div>
+        ${isCombo(p.id) ? `<div class="lc">🍱 ${comboText(p.id)}</div>` : ''}<div class="lp">${l.courtesy ? esc(l.reason || 'Sin cargo') : fmt(l.unit) + ' c/u'} · ✏️ editar</div></div>
       <div class="qty"><button data-act="dec" data-key="${l.key}">−</button><span>${l.qty}</span><button data-act="inc" data-key="${l.key}">+</button></div>
       <div></div><div class="lsub">${l.courtesy ? '$ 0' : fmt(lineTotal(l))}</div></div>`; }).join('') || '<div class="empty">Tocá los productos para agregarlos</div>'}</div>
   <div class="cart-f">
@@ -928,7 +931,7 @@ function printSale(sale, reprint = false, onDone = () => {}){
 /* ============ Productos ============ */
 function pageProducts(){
   return `<div class="page">
-    <div class="row between" style="margin-bottom:12px"><h2>📦 Productos y stock</h2><div class="row"><button class="btn" data-act="priceSigns">📄 Carteles de precios</button><button class="btn primary" data-act="editProduct">+ Nuevo producto</button></div></div>
+    <div class="row between" style="margin-bottom:12px"><h2>📦 Productos y stock</h2><div class="row"><button class="btn" data-act="priceSigns">📄 Carteles de precios</button><button class="btn" data-act="editCombo">🍱 Nuevo combo</button><button class="btn primary" data-act="editProduct">+ Nuevo producto</button></div></div>
     <div class="card"><div class="row between"><h3>🏷️ Rubros</h3><button class="btn sm" data-act="editCat">+ Nuevo rubro</button></div>
       <p class="help">Tocá un rubro para cambiarle el nombre, el ícono o el color. El orden es el de la pantalla de venta.</p>
       <div>${S.cats.map((c, i) => `<span class="catchip" style="--cc:${c.color}"><span data-act="editCat" data-id="${c.id}" style="cursor:pointer">${esc(c.icon)} ${esc(c.label)} <span class="muted" style="font-weight:400">(${S.products.filter(p => p.cat === c.id).length})</span></span>
@@ -1270,6 +1273,7 @@ function stockLine(p){
 }
 const restockOf = pid => S.restocks.filter(r => r.pid === pid && r.type !== 'baja').reduce((a, r) => a + r.qty, 0);
 function editProduct(id){
+  if (id && isCombo(id)) return editCombo(id);
   const p = id ? prod(id) : {name:'', cat:S.cats[0]?.id, price:0, stock:0, low:S.config.lowDefault, emoji:'', active:true};
   let cat = p.cat;
   openModal(`<h3>${id ? 'Editar producto' : 'Nuevo producto'}</h3>
@@ -1278,7 +1282,6 @@ function editProduct(id){
       <div><label>Emoji / ícono</label><input type="text" id="pEmoji" value="${esc(p.emoji)}" placeholder="🍔" maxlength="4"></div></div>
     <div class="grid2"><div><label>Precio de venta</label><input type="number" id="pPrice" min="0" value="${p.price}"><label>Costo <span class="muted" style="font-weight:400">(opcional, lo actualizan las compras)</span></label><input type="number" id="pCost" min="0" value="${id && (hasRecipe(id) || isCombo(id)) ? Math.round(costOf(p)) : p.cost || ''}" placeholder="0" ${id && (hasRecipe(id) || isCombo(id)) ? 'disabled' : ''}></div>
       <div><label>Stock ${id ? 'actual' : 'inicial'}</label><input type="number" id="pStock" value="${p.stock}" ${id && (hasRecipe(id) || isCombo(id)) ? 'disabled' : ''}>${id && (hasRecipe(id) || isCombo(id)) ? `<p class="help">Se calcula con los insumos: alcanza para <b>${stockOf(p)}</b>.</p>` : ''}${id ? `<p class="help">Stock inicial del evento: <b>${p.stockInit}</b></p>` : ''}</div></div>
-    <div style="background:#fff4e6;border-radius:12px;padding:4px 12px 12px;margin-top:12px"><label>🍱 Combo <span class="muted" style="font-weight:400">(opcional: si este producto es un combo, cargá qué incluye; el precio de venta es el del combo)</span></label><div id="pCombo"></div></div>
     <div style="background:#f1f3f5;border-radius:12px;padding:4px 12px 12px;margin-top:12px"><label>🧂 Insumos que lleva <span class="muted" style="font-weight:400">(opcional: si los cargás, el stock y el costo se calculan solos)</span></label><div id="pRec"></div></div>
     <div style="background:var(--ok-bg);border-radius:12px;padding:4px 12px 12px;margin-top:12px"><label>🏷️ Promoción <span class="muted" style="font-weight:400">(opcional, dejala vacía si no hay)</span></label>
       <div class="grid2"><div><label>Llevando (unidades)</label><input type="number" id="pPromoQty" min="2" value="${p.promoQty || ''}" placeholder="Ej: 2"></div>
@@ -1290,12 +1293,9 @@ function editProduct(id){
   document.querySelectorAll('#catSeg button').forEach(b => b.onclick = () => { cat = b.dataset.c; document.querySelectorAll('#catSeg button').forEach(x => x.classList.toggle('on', x === b)); });
   const recRows = (p.recipe || []).filter(r => supplyOf(r.sid)).map(r => ({name:supplyOf(r.sid).name, qty:+r.qty, unit:supplyOf(r.sid).base === 'u' ? 'u' : supplyOf(r.sid).base}));
   recipeEditor($('#pRec'), recRows);
-  const comboRows = (p.combo || []).filter(c => prod(c.pid)).map(c => ({pid:c.pid, qty:+c.qty}));
-  comboEditor($('#pCombo'), comboRows, id);
   $('#pSave').onclick = () => {
-    const combo = comboRows.filter(c => c.pid && +c.qty > 0).map(c => ({pid:c.pid, qty:+c.qty}));
-    let recipe = readRecipe(recRows); if (recipe === null) return;
-    if (combo.length && recipe.length){ toast('Un combo no lleva insumos propios: usa los de los productos que incluye', 'warn'); recipe = []; }
+    const combo = [];
+    const recipe = readRecipe(recRows); if (recipe === null) return;
     const name = $('#pName').value.trim(); if (!name){ toast('Poné un nombre', 'bad'); return; }
     const data = {name, cat, emoji:$('#pEmoji').value.trim() || catOf(cat).icon, price:Math.max(0, Math.round(+$('#pPrice').value || 0)), cost:Math.max(0, Math.round(+$('#pCost').value || 0)), low:Math.max(0, +$('#pLow').value || 0), active:$('#pActive').checked};
     const promoQty = Math.floor(+$('#pPromoQty').value || 0), promoPrice = Math.round(+$('#pPromoPrice').value || 0);
@@ -1316,6 +1316,49 @@ function editProduct(id){
     const used = S.sales.some(s => s.items.some(i => i.pid === id));
     if (used){ toast('Tiene ventas en este evento: lo dejo oculto en vez de borrarlo', 'warn'); p.active = false; }
     else if (confirm(`¿Eliminar ${p.name}?`)) S.products = S.products.filter(x => x.id !== id);
+    else return;
+    save(); closeModal(); render();
+  };
+}
+// Formulario de combo: nombre, rubro, precio y qué productos incluye (stock y costo salen de esos productos)
+function editCombo(id){
+  const p = id ? prod(id) : {name:'', cat:S.cats[0]?.id, price:0, emoji:'🍱', active:true, combo:[]};
+  let cat = p.cat;
+  openModal(`<h3>${id ? 'Editar combo' : '🍱 Nuevo combo'}</h3>
+    <div class="seg" id="catSeg">${Object.keys(CATS).map(k => `<button class="${k === cat ? 'on' : ''}" data-c="${k}" style="--cc:${catOf(k).color}">${catOf(k).icon} ${esc(catOf(k).label)}</button>`).join('')}</div>
+    <div class="grid2"><div><label>Nombre del combo</label><input type="text" id="cName" value="${esc(p.name)}" placeholder="Ej: Combo hamburguesa" autofocus></div>
+      <div><label>Emoji / ícono</label><input type="text" id="cEmoji" value="${esc(p.emoji)}" placeholder="🍱" maxlength="4"></div></div>
+    <div style="background:#fff4e6;border-radius:12px;padding:4px 12px 12px;margin-top:12px"><label>Qué incluye</label><div id="cRows"></div></div>
+    <div class="grid2"><div><label>Precio del combo</label><input type="number" id="cPrice" min="0" value="${p.price || ''}" placeholder="0"></div>
+      <div><label>&nbsp;</label><p class="help" id="cInfo" style="margin-top:8px"></p></div></div>
+    <label class="check"><input type="checkbox" id="cActive" ${p.active ? 'checked' : ''}> Visible para vender</label>
+    <p class="help">El stock y el costo salen de los productos que incluye. Al venderlo, cada producto sale en su ticket.</p>
+    <div class="mfoot">${id ? '<button class="btn danger" id="cDel">Eliminar</button>' : '<button class="btn" data-act="close">Cancelar</button>'}<button class="btn primary" id="cSave">Guardar</button></div>`, true);
+  document.querySelectorAll('#catSeg button').forEach(b => b.onclick = () => { cat = b.dataset.c; document.querySelectorAll('#catSeg button').forEach(x => x.classList.toggle('on', x === b)); });
+  const rows = (p.combo || []).filter(c => prod(c.pid)).map(c => ({pid:c.pid, qty:+c.qty}));
+  if (!rows.length) rows.push({pid:'', qty:1}, {pid:'', qty:1});
+  const valid = () => rows.filter(c => c.pid && +c.qty > 0);
+  const info = () => {
+    const v = valid(), sep = v.reduce((a, c) => a + prod(c.pid).price * c.qty, 0), pr = Math.round(+$('#cPrice').value || 0);
+    $('#cInfo').innerHTML = sep ? `Por separado: <b>${fmt(sep)}</b>${pr && pr < sep ? ` · ahorra <b>${fmt(sep - pr)}</b>` : ''}` : '';
+  };
+  comboEditor($('#cRows'), rows, id);
+  $('#cRows').addEventListener('input', info); $('#cRows').addEventListener('change', info); $('#cRows').addEventListener('click', () => setTimeout(info)); $('#cPrice').oninput = info; info();
+  $('#cSave').onclick = () => {
+    const name = $('#cName').value.trim(); if (!name){ toast('Poné un nombre', 'bad'); return; }
+    const combo = valid().map(c => ({pid:c.pid, qty:+c.qty}));
+    if (combo.reduce((a, c) => a + c.qty, 0) < 2){ toast('Un combo tiene que incluir al menos 2 productos', 'bad'); return; }
+    if (new Set(combo.map(c => c.pid)).size < combo.length){ toast('Hay un producto repetido: dejá una sola fila y subí la cantidad', 'bad'); return; }
+    const price = Math.max(0, Math.round(+$('#cPrice').value || 0)); if (!price){ toast('Poné el precio del combo', 'bad'); return; }
+    const data = {name, cat, emoji:$('#cEmoji').value.trim() || '🍱', price, active:$('#cActive').checked, combo, recipe:[], promoQty:0, promoPrice:0};
+    if (id) Object.assign(p, data);
+    else S.products.push({id:uid(), ...data, cost:0, stock:0, stockInit:0, low:S.config.lowDefault});
+    save(); closeModal(); render(); toast('Combo guardado', 'ok');
+  };
+  if (id) $('#cDel').onclick = () => {
+    const used = S.sales.some(s => s.items.some(i => i.combo === p.name));
+    if (used){ toast('Tiene ventas en este evento: lo dejo oculto en vez de borrarlo', 'warn'); p.active = false; }
+    else if (confirm(`¿Eliminar el combo ${p.name}?`)) S.products = S.products.filter(x => x.id !== id);
     else return;
     save(); closeModal(); render();
   };
@@ -1996,6 +2039,7 @@ const ACT = {
   payCourtesy: () => finalize('cortesia'),
   showLow: () => showLow(),
   editProduct: b => editProduct(b.dataset.id),
+  editCombo: b => editCombo(b.dataset.id),
   editCat: b => editCat(b.dataset.id),
   moveProd: b => moveProd(b.dataset.id, +b.dataset.d),
   priceSigns: () => priceSigns(),
