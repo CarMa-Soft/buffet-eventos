@@ -269,6 +269,7 @@ label.check input{width:22px;height:22px}
     <button data-act="view" data-v="vender">🛒 Vender</button>
     <button data-act="view" data-v="encargos" id="navOrders" style="display:none">📋 Encargos</button>
     <button data-act="view" data-v="productos">📦 Productos</button>
+    <button data-act="view" data-v="compras">🧺 Compras</button>
     <button data-act="view" data-v="ventas">🧾 Ventas</button>
     <button data-act="view" data-v="cierre">💰 Cierre</button>
     <button data-act="view" data-v="ajustes">⚙️ Ajustes</button>
@@ -372,7 +373,7 @@ function defaultState(){
       P('Gaseosa','bebida',1500,96,'🥤',12), P('Agua','bebida',1000,96,'💧',12), P('Cerveza','bebida',2500,72,'🍺',12), P('Café','bebida',1000,100,'☕')
     ],
     cats:DEFAULT_CATS.map(c => ({...c})),
-    sales:[], seq:0, restocks:[], eventStart:Date.now(), secret:uid() + uid(), cashFund:0, cashCounted:'', cashFundBills:null, cashCountedBills:null, bankFund:0, bankSeen:'', cashier:'', shifts:[], shiftStart:null, collections:[], debts:[], orders:[], orderSeq:0, archive:[]
+    sales:[], seq:0, restocks:[], eventStart:Date.now(), secret:uid() + uid(), cashFund:0, cashCounted:'', cashFundBills:null, cashCountedBills:null, bankFund:0, bankSeen:'', cashier:'', shifts:[], shiftStart:null, collections:[], debts:[], orders:[], orderSeq:0, purchases:[], archive:[]
   };
 }
 function load(){
@@ -429,7 +430,7 @@ function render(){
   renderHeader();
   const m = $('#main');
   if (view === 'vender' || view === 'nuevoEncargo') return renderSell();
-  m.innerHTML = ({productos:pageProducts, ventas:pageSales, cierre:pageClose, ajustes:pageSettings, encargos:pageOrders})[view]();
+  m.innerHTML = ({productos:pageProducts, ventas:pageSales, cierre:pageClose, ajustes:pageSettings, encargos:pageOrders, compras:pageBuys})[view]();
   if (view === 'ajustes') bindSettings();
   if (view === 'cierre') bindClose();
   if (view === 'ventas') bindSales();
@@ -470,7 +471,7 @@ function cartHTML(){
       ? `<button class="btn gift big" data-act="payCourtesy">🎁 Registrar cortesía e imprimir</button>`
       : `<div class="pay"><button class="btn primary big" data-act="payCash" ${cart.length ? '' : 'disabled'}><span>💵</span>Efectivo</button>
          <button class="btn blue big" data-act="payQR" ${cart.length ? '' : 'disabled'}><span>📲</span>Transferencia</button></div>
-         <button class="btn debt" data-act="payDebt" ${cart.length ? '' : 'disabled'}>📝 Fiado (paga después)</button>`}
+         <div class="pay"><button class="btn debt" data-act="payDebt" ${cart.length ? '' : 'disabled'}>📝 Fiado</button><button class="btn" data-act="payMix" ${cart.length ? '' : 'disabled'}>🔀 Combinar</button></div>`}
   </div>`;
 }
 function renderSell(){
@@ -552,8 +553,43 @@ function payQR(){
   $('#qrOk').onclick = () => finalize('qr', {ref:$('#qrRef').value.trim()});
 }
 // Fiado: se entrega y se imprime como cualquier venta, pero queda pendiente de cobro a nombre de alguien
-const pendingSales = () => S.sales.filter(s => s.method === 'fiado' && !s.voided && !s.paidAt);
+// Parte de una venta pagada con un medio (en una venta "mixto" el reparto está en s.split)
+const payPart = (s, m) => s.method === m ? s.total : s.method === 'mixto' ? (+s.split?.[m] || 0) : 0;
+const hasFiado = s => payPart(s, 'fiado') > 0;
+const mixText = s => [['efectivo', 'ef.'], ['qr', 'transf.'], ['fiado', 'fiado']].filter(([m]) => payPart(s, m)).map(([m, t]) => `${fmt(payPart(s, m))} ${t}`).join(' + ');
+const pendingSales = () => S.sales.filter(s => hasFiado(s) && !s.voided && !s.paidAt);
 const debtorNames = () => [...new Set([...pendingSales().map(s => s.ref), ...S.debts.map(d => d.name)].filter(Boolean))].sort();
+// Cobro combinado: reparte el total entre efectivo, transferencia y fiado.
+// onOk(method, extra): si todo cae en un solo medio se registra como ese medio; si no, como "mixto" con el reparto.
+function payMixed(total, defName, onOk){
+  const ms = [['efectivo', '💵 Efectivo'], ['qr', '📲 Transferencia'], ['fiado', '📝 Fiado']];
+  openModal(`<h3>🔀 Combinar medios de pago</h3><div class="bigtotal">${fmt(total)}</div>
+    ${ms.map(([m, t]) => `<div class="billrow" style="grid-template-columns:150px 1fr 70px"><b style="text-align:left">${t}</b><input type="number" min="0" inputmode="numeric" class="mxq" data-m="${m}" placeholder="0"><button class="btn sm" data-rest="${m}">Resto</button></div>`).join('')}
+    <div id="mxName" style="display:none"><label>Fiado a nombre de</label><input type="text" id="mxN" list="mxNames" value="${esc(defName || '')}" placeholder="Nombre y apellido">
+      <datalist id="mxNames">${debtorNames().map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
+    <div class="change" id="mxLeft"></div>
+    <div class="mfoot"><button class="btn" data-act="close">Cancelar</button><button class="btn primary big" id="mxOk" disabled>✓ Cobrado · Imprimir</button></div>`);
+  const get = () => { const v = {}; document.querySelectorAll('.mxq').forEach(i => v[i.dataset.m] = Math.max(0, Math.round(+i.value || 0))); return v; };
+  const upd = () => {
+    const v = get(), sum = v.efectivo + v.qr + v.fiado, left = total - sum, el = $('#mxLeft');
+    el.textContent = left === 0 ? 'Completo ✓' : left > 0 ? `Falta ${fmt(left)}` : `Sobra ${fmt(-left)}`;
+    el.classList.toggle('neg', left !== 0); $('#mxOk').disabled = left !== 0;
+    $('#mxName').style.display = v.fiado > 0 ? '' : 'none';
+  };
+  document.querySelectorAll('.mxq').forEach(i => i.oninput = upd);
+  document.querySelectorAll('[data-rest]').forEach(b => b.onclick = () => {
+    const i = document.querySelector(`.mxq[data-m="${b.dataset.rest}"]`); i.value = ''; const v = get();
+    i.value = Math.max(0, total - v.efectivo - v.qr - v.fiado) || ''; upd();
+  });
+  $('#mxOk').onclick = () => {
+    const v = get(), name = $('#mxN').value.trim();
+    if (v.fiado > 0 && !name){ toast('Poné a nombre de quién queda el fiado', 'bad'); $('#mxN').focus(); return; }
+    const used = ms.map(([m]) => m).filter(m => v[m] > 0);
+    if (used.length === 1) return onOk(used[0], used[0] === 'fiado' ? {ref:name} : {});
+    onOk('mixto', {split:{efectivo:v.efectivo, qr:v.qr, fiado:v.fiado}, ...(v.fiado > 0 ? {ref:name} : {})});
+  };
+  upd(); setTimeout(() => document.querySelector('.mxq').focus(), 40);
+}
 function payDebt(){
   if (view === 'nuevoEncargo'){ if (!orderDraft.name.trim()){ toast('Poné el nombre del cliente', 'bad'); $('#odName')?.focus(); return; } return finalize('fiado', {ref:orderDraft.name.trim()}); }
   const total = cartTotal();
@@ -568,7 +604,7 @@ function payDebt(){
 // Cobrar un fiado: kind 'sale' (de este evento) o 'debt' (de un evento anterior)
 function collectDebt(kind, id){
   const it = kind === 'sale' ? S.sales.find(x => x.id === id) : S.debts.find(x => x.id === id); if (!it) return;
-  const name = kind === 'sale' ? it.ref : it.name, amount = it.total, c = S.config;
+  const name = kind === 'sale' ? it.ref : it.name, amount = kind === 'sale' ? payPart(it, 'fiado') : it.total, c = S.config;
   openModal(`<h3>💰 Cobrar fiado</h3><p><b>${esc(name)}</b> · ${kind === 'sale' ? `venta N° ${pad(it.n)} de hoy` : `venta N° ${pad(it.n)} de ${esc(it.eventName)} (${new Date(it.ts).toLocaleDateString('es-AR')})`}</p>
     <p class="muted">${esc(kind === 'sale' ? it.items.map(i => `${i.qty}× ${i.name}`).join(', ') : it.items)}</p>
     <div class="bigtotal">${fmt(amount)}</div>
@@ -616,7 +652,7 @@ function finalizeOrder(method, extra = {}){
   const name = orderDraft.name.trim(), phone = orderDraft.phone.trim();
   if (!name){ toast('Poné el nombre del cliente', 'bad'); closeModal(); $('#odName')?.focus(); return; }
   for (const pid of new Set(cart.map(l => l.pid))){ const p = prod(pid); if (S.config.blockNoStock && cartQty(pid) > p.stock){ toast(`Stock insuficiente de ${p.name}`, 'bad'); return; } }
-  const items = cart.map(l => { const p = prod(l.pid); return {pid:p.id, name:p.name, emoji:p.emoji, cat:p.cat, qty:l.qty, unit:lineTotal(l) / l.qty, list:p.price, courtesy:l.courtesy, reason:l.reason, promo:promoApplies(l)}; });
+  const items = cart.map(l => { const p = prod(l.pid); return {pid:p.id, name:p.name, emoji:p.emoji, cat:p.cat, qty:l.qty, unit:lineTotal(l) / l.qty, list:p.price, cost:+p.cost || 0, courtesy:l.courtesy, reason:l.reason, promo:promoApplies(l)}; });
   items.sort((a, b) => a.cat > b.cat ? 1 : -1);
   items.forEach(i => { prod(i.pid).stock -= i.qty; }); // se reserva al encargar
   S.orderSeq = (S.orderSeq || 0) + 1;
@@ -630,6 +666,7 @@ function finalizeOrder(method, extra = {}){
 function orderPayText(o){
   const s = orderSale(o);
   if (!s) return {cls:'apagar', txt:`A cobrar ${fmt(o.total)}`};
+  if (s.method === 'mixto') return hasFiado(s) && !s.paidAt ? {cls:'fiado', txt:`Combinado, fiado ${fmt(payPart(s, 'fiado'))}`} : {cls:'pagado', txt:'Pagado (combinado)'};
   if (s.method === 'fiado') return {cls:'fiado', txt:'Fiado'};
   if (s.method === 'cortesia') return {cls:'cortesia', txt:'Cortesía'};
   return {cls:'pagado', txt:`Pagado (${s.method === 'qr' ? 'transf.' : 'efectivo'})`};
@@ -686,10 +723,12 @@ function deliverOrder(id){
     ${S.config.alias ? `<p class="help" style="text-align:center">Si transfiere: alias <b>${esc(S.config.alias)}</b></p>` : ''}
     <div class="pay"><button class="btn primary big" id="dvCash"><span>💵</span>Efectivo</button><button class="btn blue big" id="dvQr"><span>📲</span>Transferencia</button></div>
     <button class="btn debt" id="dvDebt" style="width:100%;margin-top:10px">📝 Fiado a nombre de ${esc(o.name)}</button>
+    <button class="btn" id="dvMix" style="width:100%;margin-top:8px">🔀 Combinar medios</button>
     <div class="mfoot"><button class="btn" data-act="close">Cancelar</button></div>`);
   $('#dvCash').onclick = () => { orderSaleRecord(o, 'efectivo'); done(); };
   $('#dvQr').onclick = () => { orderSaleRecord(o, 'qr'); done(); };
   $('#dvDebt').onclick = () => { orderSaleRecord(o, 'fiado', {ref:o.name}); done(); };
+  $('#dvMix').onclick = () => payMixed(o.total, o.name, (method, extra) => { orderSaleRecord(o, method, extra); done(); });
 }
 function cancelOrder(id){
   const o = S.orders.find(x => x.id === id); if (!o) return;
@@ -700,7 +739,7 @@ function cancelOrder(id){
       <div class="mfoot"><button class="btn" data-act="close">Volver</button><button class="btn danger" id="ocOk">Cancelar encargo</button></div>`);
     $('#ocOk').onclick = () => {
       o.items.forEach(i => { const p = prod(i.pid); if (p) p.stock += i.qty; });
-      if (s){ if (s.method === 'fiado' && s.paidAt) S.collections = S.collections.filter(c => !(c.kind === 'sale' && c.ref === s.id)); s.voided = true; s.voidTs = Date.now(); }
+      if (s){ if (hasFiado(s) && s.paidAt) S.collections = S.collections.filter(c => !(c.kind === 'sale' && c.ref === s.id)); s.voided = true; s.voidTs = Date.now(); }
       o.status = 'cancelado'; o.canceladoAt = Date.now(); save(); closeModal(); render(); toast(`${orderNum(o)} cancelado`, 'warn');
     };
   }, 'Cancelar encargo');
@@ -730,7 +769,7 @@ function pageOrders(){
 function finalize(method, extra = {}){
   if (view === 'nuevoEncargo') return finalizeOrder(method, extra);
   for (const pid of new Set(cart.map(l => l.pid))){ const p = prod(pid); if (S.config.blockNoStock && cartQty(pid) > p.stock){ toast(`Stock insuficiente de ${p.name}`, 'bad'); return; } }
-  const items = cart.map(l => { const p = prod(l.pid); return {pid:p.id, name:p.name, emoji:p.emoji, cat:p.cat, qty:l.qty, unit:lineTotal(l) / l.qty, list:p.price, courtesy:l.courtesy, reason:l.reason, promo:promoApplies(l)}; });
+  const items = cart.map(l => { const p = prod(l.pid); return {pid:p.id, name:p.name, emoji:p.emoji, cat:p.cat, qty:l.qty, unit:lineTotal(l) / l.qty, list:p.price, cost:+p.cost || 0, courtesy:l.courtesy, reason:l.reason, promo:promoApplies(l)}; });
   items.sort((a, b) => a.cat > b.cat ? 1 : -1);
   const total = Math.round(items.reduce((a, i) => a + i.qty * i.unit, 0));
   const before = new Set(lowList().map(p => p.id));
@@ -827,7 +866,7 @@ function pageProducts(){
       ${S.products.filter(p => p.cat === cat).map((p, i, arr) => { const max = Math.max(p.stockInit + restockOf(p.id), p.stock, 1), cls = p.stock <= 0 ? 'out' : p.stock <= p.low ? 'low' : '';
         return `<div class="prod-row ${p.active ? '' : 'inactive'}"><div class="ord"><button data-act="moveProd" data-id="${p.id}" data-d="-1" title="Subir" ${i === 0 ? 'disabled' : ''}>▲</button><button data-act="moveProd" data-id="${p.id}" data-d="1" title="Bajar" ${i === arr.length - 1 ? 'disabled' : ''}>▼</button></div><div class="em">${esc(p.emoji)}</div>
           <div><b>${esc(p.name)}</b> ${p.active ? '' : '<span class="badge">oculto</span>'}<div class="bar ${cls}"><i style="width:${Math.max(0, Math.min(100, p.stock / max * 100))}%"></i></div>${stockLine(p)}</div>
-          <div class="hide-m"><b>${fmt(p.price)}</b></div>
+          <div class="hide-m"><b>${fmt(p.price)}</b>${p.cost ? `<div class="muted" style="font-size:12px">costo ${fmt(p.cost)}</div>` : ''}</div>
           <div class="hide-m">Stock: <b style="color:${cls === 'out' ? 'var(--bad)' : cls === 'low' ? 'var(--warn)' : 'inherit'}">${p.stock}</b> <span class="muted">/ mín ${p.low}</span></div>
           <div class="row"><button class="btn sm" data-act="restock" data-id="${p.id}">+ Stock</button><button class="btn sm" data-act="writeOff" data-id="${p.id}" ${p.stock > 0 ? '' : 'disabled'}>− Baja</button><button class="btn sm" data-act="editProduct" data-id="${p.id}">Editar</button></div></div>`; }).join('') || '<div class="empty">Sin productos</div>'}</div>`).join('')}
   </div>`;
@@ -860,6 +899,68 @@ function editCat(id){
 }
 function moveCat(id, d){ const i = S.cats.findIndex(c => c.id === id), j = i + d; if (j < 0 || j >= S.cats.length) return; [S.cats[i], S.cats[j]] = [S.cats[j], S.cats[i]]; save(); render(); }
 // Mueve un producto un lugar dentro de su rubro (el orden de S.products es el de la pantalla de venta)
+/* ============ Compras ============ */
+const BUY_PAY = {caja:'Efectivo de la caja', cuenta:'Transferencia de la cuenta', fuera:'Pagada fuera de la caja'};
+function pageBuys(){
+  const list = [...S.purchases].reverse(), tot = k => S.purchases.filter(pu => !k || pu.pay === k).reduce((a, pu) => a + pu.total, 0);
+  return `<div class="page">
+    <div class="row between" style="margin-bottom:12px"><h2>🧺 Compras</h2><button class="btn primary" data-act="newBuy">➕ Nueva compra</button></div>
+    <div class="kpis"><div class="kpi main"><span>COMPRAS DEL EVENTO</span><b>${fmt(tot())}</b></div>
+      <div class="kpi"><span>💵 De la caja</span><b>${fmt(tot('caja'))}</b></div><div class="kpi"><span>🏦 De la cuenta</span><b>${fmt(tot('cuenta'))}</b></div>
+      <div class="kpi"><span>Fuera de caja</span><b>${fmt(tot('fuera'))}</b></div></div>
+    <div class="card"><p class="help">Cada compra suma stock a los productos y actualiza su costo. Las pagadas con la caja o la cuenta se descuentan del arqueo.</p>
+    ${list.map(pu => `<div class="sale"><div><div class="sn" style="font-size:16px">${hm(pu.ts)}</div><div class="muted">${esc(pu.cashier || '')}</div></div>
+      <div><div><b>${esc(pu.supplier || 'Sin proveedor')}</b> · ${esc(pu.items.map(i => `${i.qty}× ${i.name} (${fmt(i.cost)} c/u)`).join(', '))}</div>
+        <div class="row" style="margin-top:4px;gap:6px"><b>${fmt(pu.total)}</b><span class="badge ${pu.pay === 'caja' ? 'efectivo' : pu.pay === 'cuenta' ? 'qr' : ''}">${BUY_PAY[pu.pay]}</span>${pu.note ? `<span class="muted">${esc(pu.note)}</span>` : ''}</div></div>
+      <div class="row acts"><button class="btn sm danger" data-act="delBuy" data-id="${pu.id}">Eliminar</button></div></div>`).join('') || '<div class="empty">Todavía no hay compras en este evento</div>'}</div></div>`;
+}
+function newBuy(){
+  let lines = [], pay = 'caja';
+  const sups = [...new Set([...S.purchases, ...S.archive.flatMap(a => a.purchases || [])].map(pu => pu.supplier).filter(Boolean))];
+  openModal(`<h3>🧺 Nueva compra</h3>
+    <label>Proveedor (opcional)</label><input type="text" id="bSup" list="bSups" placeholder="Ej: Distribuidora X"><datalist id="bSups">${sups.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+    <label>Producto</label><select id="bProd">${catIds(S.products).map(c => `<optgroup label="${esc(catOf(c).label)}">${S.products.filter(x => x.cat === c).map(x => `<option value="${x.id}">${esc(x.emoji)} ${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+    <div class="grid2"><div><label>Cantidad</label><input type="number" id="bQty" min="1" inputmode="numeric" placeholder="0"></div><div><label>Costo unitario</label><input type="number" id="bCost" min="0" inputmode="numeric"></div></div>
+    <button class="btn" id="bAdd" style="margin-top:10px;width:100%">+ Agregar a la compra</button>
+    <table style="margin-top:12px"><tr><th>Producto</th><th class="n">Cant.</th><th class="n">Costo</th><th class="n">Subtotal</th><th></th></tr><tbody id="bLines"></tbody></table>
+    <p style="text-align:right;font-size:20px;font-weight:800;margin:10px 0 0">Total: <span id="bTotal"></span></p>
+    <label>¿Cómo se pagó?</label><div class="seg" id="bPay">${Object.entries(BUY_PAY).map(([k, t]) => `<button data-k="${k}" class="${k === pay ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <label>Nota (opcional)</label><input type="text" id="bNote" placeholder="Ej: factura 0001-1234">
+    <div class="mfoot"><button class="btn" data-act="close">Cancelar</button><button class="btn primary" id="bSave">Guardar compra</button></div>`, true);
+  const fillCost = () => { const x = prod($('#bProd').value); $('#bCost').value = x?.cost || ''; };
+  const draw = () => {
+    $('#bLines').innerHTML = lines.map((l, i) => `<tr><td>${esc(prod(l.pid)?.name || '')}</td><td class="n">${l.qty}</td><td class="n">${fmt(l.cost)}</td><td class="n">${fmt(l.qty * l.cost)}</td><td class="n"><button class="btn sm" data-del="${i}">✕</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Agregá los productos que compraste</td></tr>';
+    $('#bTotal').textContent = fmt(lines.reduce((a, l) => a + l.qty * l.cost, 0));
+    document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { lines.splice(+b.dataset.del, 1); draw(); });
+  };
+  $('#bProd').onchange = fillCost; fillCost(); draw();
+  const add = () => {
+    const pid = $('#bProd').value, qty = Math.floor(+$('#bQty').value || 0), cost = Math.round(+$('#bCost').value || 0);
+    if (qty <= 0){ toast('Poné la cantidad', 'bad'); $('#bQty').focus(); return; }
+    const same = lines.find(l => l.pid === pid && l.cost === cost);
+    if (same) same.qty += qty; else lines.push({pid, qty, cost});
+    $('#bQty').value = ''; draw(); $('#bQty').focus();
+  };
+  $('#bAdd').onclick = add; $('#bQty').onkeydown = $('#bCost').onkeydown = e => { if (e.key === 'Enter') add(); };
+  document.querySelectorAll('#bPay button').forEach(b => b.onclick = () => { pay = b.dataset.k; document.querySelectorAll('#bPay button').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#bSave').onclick = () => {
+    if (!lines.length){ toast('Agregá al menos un producto', 'bad'); return; }
+    const ts = Date.now(), pu = {id:uid(), ts, supplier:$('#bSup').value.trim(), pay, note:$('#bNote').value.trim(), cashier:S.cashier || '',
+      items:lines.map(l => ({pid:l.pid, name:prod(l.pid).name, qty:l.qty, cost:l.cost}))};
+    pu.total = pu.items.reduce((a, i) => a + i.qty * i.cost, 0);
+    pu.items.forEach(i => { const x = prod(i.pid); x.stock += i.qty; if (i.cost) x.cost = i.cost; S.restocks.push({ts, pid:i.pid, qty:i.qty, type:'compra', purchaseId:pu.id, cost:i.cost}); });
+    S.purchases.push(pu); save(); closeModal(); render(); toast(`Compra guardada: ${fmt(pu.total)}`, 'ok');
+  };
+}
+function delBuy(id){
+  const pu = S.purchases.find(x => x.id === id); if (!pu) return;
+  requirePin(() => {
+    if (!confirm(`¿Eliminar la compra de ${pu.supplier || 'sin proveedor'} por ${fmt(pu.total)}? Se descuenta el stock que había sumado.`)) return;
+    pu.items.forEach(i => { const x = prod(i.pid); if (x) x.stock -= i.qty; });
+    S.restocks = S.restocks.filter(r => r.purchaseId !== id); S.purchases = S.purchases.filter(x => x.id !== id);
+    save(); render(); toast('Compra eliminada', 'warn');
+  }, 'Eliminar compra');
+}
 function moveProd(id, d){
   const p = prod(id), same = S.products.filter(x => x.cat === p.cat), j = same.indexOf(p) + d;
   if (j < 0 || j >= same.length) return;
@@ -920,7 +1021,7 @@ function editProduct(id){
     <div class="seg" id="catSeg">${Object.keys(CATS).map(k => `<button class="${k === cat ? 'on' : ''}" data-c="${k}" style="--cc:${catOf(k).color}">${catOf(k).icon} ${esc(catOf(k).label)}</button>`).join('')}</div>
     <div class="grid2"><div><label>Nombre</label><input type="text" id="pName" value="${esc(p.name)}" autofocus></div>
       <div><label>Emoji / ícono</label><input type="text" id="pEmoji" value="${esc(p.emoji)}" placeholder="🍔" maxlength="4"></div></div>
-    <div class="grid2"><div><label>Precio de venta</label><input type="number" id="pPrice" min="0" value="${p.price}"></div>
+    <div class="grid2"><div><label>Precio de venta</label><input type="number" id="pPrice" min="0" value="${p.price}"><label>Costo <span class="muted" style="font-weight:400">(opcional, lo actualizan las compras)</span></label><input type="number" id="pCost" min="0" value="${p.cost || ''}" placeholder="0"></div>
       <div><label>Stock ${id ? 'actual' : 'inicial'}</label><input type="number" id="pStock" value="${p.stock}">${id ? `<p class="help">Stock inicial del evento: <b>${p.stockInit}</b></p>` : ''}</div></div>
     <div style="background:var(--ok-bg);border-radius:12px;padding:4px 12px 12px;margin-top:12px"><label>🏷️ Promoción <span class="muted" style="font-weight:400">(opcional, dejala vacía si no hay)</span></label>
       <div class="grid2"><div><label>Llevando (unidades)</label><input type="number" id="pPromoQty" min="2" value="${p.promoQty || ''}" placeholder="Ej: 2"></div>
@@ -932,7 +1033,7 @@ function editProduct(id){
   document.querySelectorAll('#catSeg button').forEach(b => b.onclick = () => { cat = b.dataset.c; document.querySelectorAll('#catSeg button').forEach(x => x.classList.toggle('on', x === b)); });
   $('#pSave').onclick = () => {
     const name = $('#pName').value.trim(); if (!name){ toast('Poné un nombre', 'bad'); return; }
-    const data = {name, cat, emoji:$('#pEmoji').value.trim() || catOf(cat).icon, price:Math.max(0, Math.round(+$('#pPrice').value || 0)), low:Math.max(0, +$('#pLow').value || 0), active:$('#pActive').checked};
+    const data = {name, cat, emoji:$('#pEmoji').value.trim() || catOf(cat).icon, price:Math.max(0, Math.round(+$('#pPrice').value || 0)), cost:Math.max(0, Math.round(+$('#pCost').value || 0)), low:Math.max(0, +$('#pLow').value || 0), active:$('#pActive').checked};
     const promoQty = Math.floor(+$('#pPromoQty').value || 0), promoPrice = Math.round(+$('#pPromoPrice').value || 0);
     if (promoQty || promoPrice){
       if (promoQty < 2 || promoPrice <= 0){ toast('Promo: completá las unidades (2 o más) y el precio total', 'bad'); return; }
@@ -999,13 +1100,13 @@ function pageSales(){
   const amount = /^\$?\s*\d[\d.]*$/.test(f) ? +f.replace(/\D/g, '') : null, isText = /[A-ZÁÉÍÓÚÑ]/.test(f);
   const matchProd = s => isText && s.items.some(it => plain(it.name).includes(plain(f)));
   if (f) list = list.filter(s => (!f.startsWith('$') && (pad(s.n).includes(f.split('-')[0]) || String(s.n) === f)) || ticketsFor(s).some(t => t.code === f)
-    || (amount !== null && Math.round(s.total) === amount) || (isText && plain(s.ref).includes(plain(f))) || matchProd(s) || (f.length >= 3 && 'FIADO'.startsWith(plain(f)) && s.method === 'fiado'));
+    || (amount !== null && Math.round(s.total) === amount) || (isText && plain(s.ref).includes(plain(f))) || matchProd(s) || (f.length >= 3 && 'FIADO'.startsWith(plain(f)) && hasFiado(s)));
   // Resumen de lo encontrado (sin anuladas); si se buscó un producto, cuántas unidades se vendieron
   const ok = list.filter(s => !s.voided), units = isText ? ok.reduce((a, s) => a + s.items.filter(it => plain(it.name).includes(plain(f))).reduce((b, it) => b + it.qty, 0), 0) : 0;
   const resumen = f ? `<p style="margin:6px 0 0;font-weight:700">${list.length} venta${list.length === 1 ? '' : 's'}${list.length !== ok.length ? ` (${list.length - ok.length} anulada${list.length - ok.length === 1 ? '' : 's'})` : ''} · total ${fmt(ok.reduce((a, s) => a + s.total, 0))}${units ? ` · ${units} unidad${units === 1 ? '' : 'es'} de "${esc(salesFilter.trim())}"` : ''}</p>` : '';
   const pend = pendingSales(), debts = S.debts;
-  const pendCard = pend.length || debts.length ? `<div class="card" style="border-left:6px solid #f08c00"><h3>📝 Fiados pendientes · ${fmt(pend.reduce((a, s) => a + s.total, 0) + debts.reduce((a, d) => a + d.total, 0))}</h3>
-    <table>${pend.map(s => `<tr><td><b>${esc(s.ref)}</b></td><td>Hoy · N° ${pad(s.n)} · ${hm(s.ts)}</td><td class="muted">${esc(s.items.map(i => `${i.qty}× ${i.name}`).join(', '))}</td><td class="n"><b>${fmt(s.total)}</b></td><td class="n"><button class="btn sm debt" data-act="collect" data-k="sale" data-id="${s.id}">💰 Cobrar</button></td></tr>`).join('')}
+  const pendCard = pend.length || debts.length ? `<div class="card" style="border-left:6px solid #f08c00"><h3>📝 Fiados pendientes · ${fmt(pend.reduce((a, s) => a + payPart(s, 'fiado'), 0) + debts.reduce((a, d) => a + d.total, 0))}</h3>
+    <table>${pend.map(s => `<tr><td><b>${esc(s.ref)}</b></td><td>Hoy · N° ${pad(s.n)} · ${hm(s.ts)}</td><td class="muted">${esc(s.items.map(i => `${i.qty}× ${i.name}`).join(', '))}</td><td class="n"><b>${fmt(payPart(s, 'fiado'))}</b></td><td class="n"><button class="btn sm debt" data-act="collect" data-k="sale" data-id="${s.id}">💰 Cobrar</button></td></tr>`).join('')}
       ${debts.map(d => `<tr><td><b>${esc(d.name)}</b></td><td>${esc(d.eventName)} · ${new Date(d.ts).toLocaleDateString('es-AR')}</td><td class="muted">${esc(d.items)}</td><td class="n"><b>${fmt(d.total)}</b></td><td class="n"><button class="btn sm debt" data-act="collect" data-k="debt" data-id="${d.id}">💰 Cobrar</button></td></tr>`).join('')}</table></div>` : '';
   return `<div class="page">${pendCard}<div class="card">
     <div class="row between"><h2>🧾 Ventas del evento (${S.sales.length})</h2>
@@ -1014,14 +1115,14 @@ function pageSales(){
     ${list.map(s => `<div class="sale ${s.voided ? 'voided' : ''}"><div><div class="sn">N° ${pad(s.n)}</div><div class="muted">${hm(s.ts)}${s.cashier ? '<br>' + esc(s.cashier) : ''}</div></div>
       <div><div>${s.items.map(i => `${i.qty}× ${esc(i.name)}${i.courtesy ? ' 🎁' : i.promo ? ' 🏷️ (promo)' : i.unit < i.list ? ' (precio esp.)' : ''}`).join(', ')}</div>
         <div class="row" style="margin-top:4px;gap:6px"><b>${fmt(s.total)}</b>
-        <span class="badge ${s.voided ? 'void' : s.method === 'fiado' && s.paidAt ? 'cobrado' : s.method}">${s.voided ? 'ANULADA' : s.method === 'fiado' ? (s.paidAt ? `Fiado cobrado ${hm(s.paidAt)} (${s.paidMethod === 'qr' ? 'transf.' : 'efectivo'})` : 'Fiado pendiente') : {efectivo:'Efectivo', qr:'Transferencia', cortesia:'Cortesía'}[s.method]}</span>
-        ${s.ref ? `<span class="muted">${s.method === 'fiado' ? '👤' : 'Op:'} ${esc(s.ref)}</span>` : ''}${s.reprints ? `<span class="muted">· reimpresa ${s.reprints}×</span>` : ''}${s.orderId ? `<span class="muted">· 📋 encargo ${(o => o ? orderNum(o) + ' ' + esc(o.name) : '')(S.orders.find(o => o.id === s.orderId))}</span>` : ''}${s.payChanges?.length ? `<span class="muted">· pago corregido (antes: ${s.payChanges.map(c => PAY_LABEL[c.from]).join(', ')})</span>` : ''}
+        <span class="badge ${s.voided ? 'void' : s.method === 'mixto' ? (hasFiado(s) && !s.paidAt ? 'fiado' : 'cobrado') : hasFiado(s) && s.paidAt ? 'cobrado' : s.method}">${s.voided ? 'ANULADA' : s.method === 'mixto' ? `Combinado: ${mixText(s)}${hasFiado(s) ? (s.paidAt ? ' (fiado cobrado)' : ' (fiado pendiente)') : ''}` : s.method === 'fiado' ? (s.paidAt ? `Fiado cobrado ${hm(s.paidAt)} (${s.paidMethod === 'qr' ? 'transf.' : 'efectivo'})` : 'Fiado pendiente') : {efectivo:'Efectivo', qr:'Transferencia', cortesia:'Cortesía'}[s.method]}</span>
+        ${s.ref ? `<span class="muted">${hasFiado(s) ? '👤' : 'Op:'} ${esc(s.ref)}</span>` : ''}${s.reprints ? `<span class="muted">· reimpresa ${s.reprints}×</span>` : ''}${s.orderId ? `<span class="muted">· 📋 encargo ${(o => o ? orderNum(o) + ' ' + esc(o.name) : '')(S.orders.find(o => o.id === s.orderId))}</span>` : ''}${s.payChanges?.length ? `<span class="muted">· pago corregido (antes: ${s.payChanges.map(c => PAY_LABEL[c.from]).join(', ')})</span>` : ''}
         ${f && f.length === 4 ? `<span class="muted">· ${ticketsFor(s).filter(t => t.code === f).map(t => `ticket ${pad(s.n)}-${t.idx}: ${t.lines.map(l => l.qty + '× ' + esc(l.name)).join(', ')}`).join('')}</span>` : ''}</div></div>
-      <div class="row acts">${s.voided ? '' : `${s.method === 'fiado' && !s.paidAt ? `<button class="btn sm debt" data-act="collect" data-k="sale" data-id="${s.id}">💰 Cobrar</button>` : ''}${s.method !== 'cortesia' ? `<button class="btn sm" data-act="changePay" data-id="${s.id}">💱 Cambiar pago</button>` : ''}<button class="btn sm" data-act="reprint" data-id="${s.id}">🖨️ Reimprimir</button><button class="btn sm danger" data-act="voidSale" data-id="${s.id}">Anular</button>`}</div></div>`).join('') || '<div class="empty">Todavía no hay ventas</div>'}
+      <div class="row acts">${s.voided ? '' : `${hasFiado(s) && !s.paidAt ? `<button class="btn sm debt" data-act="collect" data-k="sale" data-id="${s.id}">💰 Cobrar</button>` : ''}${s.method !== 'cortesia' ? `<button class="btn sm" data-act="changePay" data-id="${s.id}">💱 Cambiar pago</button>` : ''}<button class="btn sm" data-act="reprint" data-id="${s.id}">🖨️ Reimprimir</button><button class="btn sm danger" data-act="voidSale" data-id="${s.id}">Anular</button>`}</div></div>`).join('') || '<div class="empty">Todavía no hay ventas</div>'}
   </div></div>`;
 }
 function bindSales(){ const q = $('#sq'); q.oninput = () => { salesFilter = q.value; const pos = q.selectionStart; render(); const n = $('#sq'); n.focus(); n.setSelectionRange(pos, pos); }; }
-const PAY_LABEL = {efectivo:'Efectivo', qr:'Transferencia', fiado:'Fiado', cortesia:'Cortesía'};
+const PAY_LABEL = {efectivo:'Efectivo', qr:'Transferencia', fiado:'Fiado', cortesia:'Cortesía', mixto:'Combinado'};
 // Corregir la forma de pago de una venta ya registrada (p. ej. se marcó Efectivo y era Fiado).
 // El arqueo se recalcula solo; el cambio queda anotado en la venta.
 function changePay(id){
@@ -1030,11 +1131,11 @@ function changePay(id){
     let to = null;
     openModal(`<h3>💱 Cambiar forma de pago</h3><p>Venta N° ${pad(s.n)} · ${hm(s.ts)} — <b>${fmt(s.total)}</b></p>
       <p class="muted">${esc(s.items.map(i => `${i.qty}× ${i.name}`).join(', '))}</p>
-      <p>Ahora: <b>${PAY_LABEL[s.method]}${s.method === 'fiado' && s.paidAt ? ' (ya cobrado)' : ''}</b>${s.ref ? ` · ${esc(s.ref)}` : ''}</p>
+      <p>Ahora: <b>${PAY_LABEL[s.method]}${s.method === 'mixto' ? ` (${mixText(s)})` : ''}${hasFiado(s) && s.paidAt ? ' (ya cobrado)' : ''}</b>${s.ref ? ` · ${esc(s.ref)}` : ''}</p>
       <label>Cambiar a</label><div class="seg" id="cpSeg">${['efectivo', 'qr', 'fiado'].filter(m => m !== s.method).map(m => `<button data-m="${m}">${{efectivo:'💵', qr:'📲', fiado:'📝'}[m]} ${PAY_LABEL[m]}</button>`).join('')}</div>
       <div id="cpName" style="display:none"><label>¿A nombre de quién?</label><input type="text" id="cpN" list="cpNames" value="${esc(s.method === 'qr' ? s.ref || '' : '')}" placeholder="Nombre y apellido">
         <datalist id="cpNames">${debtorNames().map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
-      ${s.method === 'fiado' && s.paidAt ? '<p class="help">Este fiado ya fue cobrado: al cambiarlo se borra ese cobro, porque la venta pasa a estar pagada en el momento.</p>' : ''}
+      ${hasFiado(s) && s.paidAt ? '<p class="help">Este fiado ya fue cobrado: al cambiarlo se borra ese cobro, porque la venta pasa a estar pagada en el momento.</p>' : ''}
       <div class="mfoot"><button class="btn" data-act="close">Cancelar</button><button class="btn primary" id="cpOk" disabled>Guardar cambio</button></div>`);
     document.querySelectorAll('#cpSeg button').forEach(b => b.onclick = () => {
       to = b.dataset.m; document.querySelectorAll('#cpSeg button').forEach(x => x.classList.toggle('on', x === b));
@@ -1044,10 +1145,10 @@ function changePay(id){
       if (!to) return;
       const name = to === 'fiado' ? $('#cpN').value.trim() : '';
       if (to === 'fiado' && !name){ toast('Poné el nombre de quien debe', 'bad'); return; }
-      if (s.method === 'fiado' && s.paidAt){ S.collections = S.collections.filter(c => !(c.kind === 'sale' && c.ref === s.id)); delete s.paidAt; delete s.paidMethod; }
+      if (hasFiado(s) && s.paidAt){ S.collections = S.collections.filter(c => !(c.kind === 'sale' && c.ref === s.id)); delete s.paidAt; delete s.paidMethod; }
       (s.payChanges = s.payChanges || []).push({ts:Date.now(), from:s.method, to, cashier:S.cashier || ''});
-      if (to === 'fiado') s.ref = name; else if (s.method === 'fiado') s.ref = '';
-      s.method = to;
+      if (to === 'fiado') s.ref = name; else if (hasFiado(s)) s.ref = '';
+      s.method = to; delete s.split;
       save(); closeModal(); render(); toast(`Venta N° ${pad(s.n)}: ahora ${PAY_LABEL[to]}${name ? ' · ' + name : ''}`, 'ok');
     };
   }, 'Cambiar forma de pago');
@@ -1058,7 +1159,7 @@ function voidSale(id){
     openModal(`<h3>Anular venta N° ${pad(s.n)}</h3><p>${s.items.map(i => `${i.qty}× ${esc(i.name)}`).join(', ')} — <b>${fmt(s.total)}</b></p>
       <p class="help">El stock se devuelve y la venta deja de sumar en el cierre. Recuperá los tickets impresos.</p>
       <div class="mfoot"><button class="btn" data-act="close">Volver</button><button class="btn danger" id="vOk">Anular venta</button></div>`);
-    $('#vOk').onclick = () => { if (s.method === 'fiado' && s.paidAt){ S.collections = S.collections.filter(c => !(c.kind === 'sale' && c.ref === s.id)); delete s.paidAt; } s.voided = true; s.voidTs = Date.now(); s.items.forEach(i => { const p = prod(i.pid); if (p) p.stock += i.qty; }); save(); closeModal(); render(); toast(`Venta N° ${pad(s.n)} anulada`, 'warn'); };
+    $('#vOk').onclick = () => { if (hasFiado(s) && s.paidAt){ S.collections = S.collections.filter(c => !(c.kind === 'sale' && c.ref === s.id)); delete s.paidAt; } s.voided = true; s.voidTs = Date.now(); s.items.forEach(i => { const p = prod(i.pid); if (p) p.stock += i.qty; }); save(); closeModal(); render(); toast(`Venta N° ${pad(s.n)} anulada`, 'warn'); };
   }, 'Anular venta');
 }
 
@@ -1068,14 +1169,14 @@ const shiftStart = () => S.shiftStart || S.eventStart;
 function curEvent(){
   return {id:'', org:S.config.org, eventName:S.config.eventName, keyword:S.config.keyword, start:S.eventStart, end:null,
     sales:S.sales, products:S.products, restocks:S.restocks, cashFund:S.cashFund, cashCounted:S.cashCounted, cashFundBills:S.cashFundBills, cashCountedBills:S.cashCountedBills,
-    bankFund:S.bankFund, bankSeen:S.bankSeen, seq:S.seq, collections:S.collections, orders:S.orders,
+    bankFund:S.bankFund, bankSeen:S.bankSeen, seq:S.seq, collections:S.collections, orders:S.orders, purchases:S.purchases,
     shifts:[...S.shifts, {n:S.shifts.length + 1, cashier:S.cashier, start:shiftStart(), end:null, open:true}]};
 }
 function snapshot(){
   const now = Date.now(), E = curEvent();
   E.shifts = E.shifts.map(sh => sh.open ? {n:sh.n, cashier:sh.cashier, start:sh.start, end:now, cashCounted:S.cashCounted, cashBills:S.cashCountedBills, bankSeen:S.bankSeen} : sh);
   return JSON.parse(JSON.stringify({...E, id:uid(), end:now,
-    products:S.products.map(({id, name, cat, emoji, price, stockInit, stock, low, active}) => ({id, name, cat, emoji, price, stockInit, stock, low, active}))}));
+    products:S.products.map(({id, name, cat, emoji, price, cost, stockInit, stock, low, active}) => ({id, name, cat, emoji, price, cost, stockInit, stock, low, active}))}));
 }
 const isFullEvent = a => Array.isArray(a.sales);
 const evById = id => id ? S.archive.find(a => a.id === id) : curEvent();
@@ -1101,21 +1202,28 @@ function summary(E = curEvent()){
     const r = rows[i.pid] || (rows[i.pid] = {id:i.pid, name:i.name, emoji:i.emoji, cat:i.cat, paid:0, cort:0, amount:0, cortValue:0, disc:0});
     if (i.courtesy){ r.cort += i.qty; r.cortValue += i.qty * i.list; } else { r.paid += i.qty; r.amount += i.qty * i.unit; r.disc += i.qty * Math.max(0, i.list - i.unit); }
   }));
-  const by = m => valid.filter(s => s.method === m).reduce((a, s) => a + s.total, 0);
+  const by = m => valid.reduce((a, s) => a + payPart(s, m), 0);
   // Cobros de fiados: suman al medio con que se pagaron, en el momento en que se cobraron
   const cols = (E.collections || []).filter(c => c.ts >= (E.from || 0) && c.ts < (E.to || Infinity));
   const colBy = m => cols.filter(c => c.method === m).reduce((a, c) => a + c.amount, 0);
-  const fiadoPend = valid.filter(s => s.method === 'fiado' && !s.paidAt);
+  const fiadoPend = valid.filter(s => hasFiado(s) && !s.paidAt);
+  // Compras del período: las pagadas con caja o cuenta bajan lo que debería haber en cada lugar
+  const purs = (E.purchases || []).filter(pu => pu.ts >= (E.from || 0) && pu.ts < (E.to || Infinity));
+  const purBy = k => purs.filter(pu => pu.pay === k).reduce((a, pu) => a + pu.total, 0);
+  // Costo de lo vendido (incluye cortesías): el costo guardado en la venta o, si no había, el actual del producto
+  let costSold = 0; const noCost = new Set();
+  valid.forEach(s => s.items.forEach(i => { const c = +i.cost || +evProd(E, i.pid)?.cost || 0; if (!c) noCost.add(i.pid); costSold += c * i.qty; }));
   const tk = {}; valid.forEach(s => Object.entries(s.tickets || {}).forEach(([k, v]) => tk[k] = (tk[k] || 0) + v));
   const list = Object.values(rows);
   return {valid, voided, rows:list, cash:by('efectivo') + colBy('efectivo'), qr:by('qr') + colBy('qr'), total:valid.reduce((a, s) => a + s.total, 0),
-    fiado:by('fiado'), fiadoPend:fiadoPend.reduce((a, s) => a + s.total, 0), fiadoList:fiadoPend, cols, collected:colBy('efectivo') + colBy('qr'),
+    purs, purTotal:purs.reduce((a, pu) => a + pu.total, 0), purCash:purBy('caja'), purBank:purBy('cuenta'), costSold, noCost:noCost.size,
+    fiado:by('fiado'), fiadoPend:fiadoPend.reduce((a, s) => a + payPart(s, 'fiado'), 0), fiadoList:fiadoPend, cols, collected:colBy('efectivo') + colBy('qr'),
     cortUnits:list.reduce((a, r) => a + r.cort, 0), cortValue:list.reduce((a, r) => a + r.cortValue, 0), disc:list.reduce((a, r) => a + r.disc, 0),
     voidAmount:voided.reduce((a, s) => a + s.total, 0), tk,
     first:E.sales.length ? E.sales[0].n : 0, last:E.sales.length ? E.sales[E.sales.length - 1].n : 0};
 }
 // Lo que debería haber en caja y en la cuenta, acumulado desde el inicio del evento hasta "upTo"
-function expectedAt(E, upTo){ const x = summary(inRange(E, 0, upTo)); return {cash:(+E.cashFund || 0) + x.cash, bank:(+E.bankFund || 0) + x.qr}; }
+function expectedAt(E, upTo){ const x = summary(inRange(E, 0, upTo)); return {cash:(+E.cashFund || 0) + x.cash - x.purCash, bank:(+E.bankFund || 0) + x.qr - x.purBank}; }
 
 // Conteo por billetes. "otros" es un importe suelto (monedas o un billete que no esté en la lista)
 const DENOMS = [20000, 10000, 2000, 1000, 500, 200, 100, 50, 20, 10];
@@ -1173,6 +1281,8 @@ function pageClose(){
       <div class="kpi"><span>🎁 Cortesías</span><b>${x.cortUnits} u.</b><div class="muted">valor lista ${fmt(x.cortValue)}</div></div>
       ${evOrdersIn(E).length ? `<div class="kpi"><span>📋 Encargos</span><b>${evOrdersIn(E).length}</b><div class="muted">${evOrdersIn(E).filter(o => o.status !== 'entregado').length} sin entregar</div></div>` : ''}
       <div class="kpi"><span>Anuladas</span><b>${x.voided.length}</b><div class="muted">${fmt(x.voidAmount)}</div></div>
+      ${x.purTotal ? `<div class="kpi"><span>🧺 Compras</span><b>${fmt(x.purTotal)}</b><div class="muted">caja ${fmt(x.purCash)} · cuenta ${fmt(x.purBank)}</div></div>` : ''}
+      ${x.costSold ? `<div class="kpi"><span>📈 Ganancia estimada</span><b>${fmt(x.total - x.costSold)}</b><div class="muted">vendido − costo (${fmt(x.costSold)})${x.noCost ? ` · ${x.noCost} producto${x.noCost === 1 ? '' : 's'} sin costo` : ''}</div></div>` : ''}
     </div>
     ${live ? `<div class="card"><div class="row between"><h3>👥 Turno ${shifts.length} · ${S.cashier ? esc(S.cashier) : 'sin cajero'}</h3>
         <button class="btn primary" data-act="partialClose">🔄 Cierre parcial / cambio de cajero</button></div>
@@ -1186,7 +1296,7 @@ function pageClose(){
         return rs.map(r => `<tr><td>${esc(r.emoji)} ${esc(r.name)}</td><td class="n">${r.paid}</td><td class="n">${r.cort || ''}</td>${x.disc ? `<td class="n">${r.disc ? fmt(r.disc) : ''}</td>` : ''}<td class="n">${fmt(r.amount)}</td></tr>`).join('')
           + `<tr class="sub"><td>Subtotal ${esc(catOf(cat).label)}</td><td class="n">${sub.paid}</td><td class="n">${sub.cort || ''}</td>${x.disc ? `<td class="n">${sub.disc ? fmt(sub.disc) : ''}</td>` : ''}<td class="n">${fmt(sub.amount)}</td></tr>`; }).join('')}
       <tr class="sub" style="font-size:18px"><td>TOTAL</td><td></td><td></td>${x.disc ? '<td></td>' : ''}<td class="n">${fmt(x.total)}</td></tr></table></div>
-    <div class="card"><h3>Arqueo</h3><div class="grid2">
+    <div class="card"><h3>Arqueo</h3>${x.purCash || x.purBank ? `<p class="help">"Debería haber" ya descuenta las compras pagadas: caja −${fmt(x.purCash)} · cuenta −${fmt(x.purBank)}</p>` : ''}<div class="grid2">
       ${arqueoBlock(live, 'Efectivo', '💵', 'cFund', 'cCount', E.cashFund, exp.cash, numOrNull(E.cashCounted), 'Fondo inicial de caja (cambio)', 'Efectivo contado', {fund:E.cashFundBills, seen:E.cashCountedBills})}
       ${arqueoBlock(live, 'Cuenta (transferencias)', '🏦', 'cBank', 'cBankSeen', E.bankFund, exp.bank, numOrNull(E.bankSeen), 'Saldo inicial de la cuenta', 'Saldo actual de la cuenta')}
     </div></div>
@@ -1254,7 +1364,7 @@ function salesTicketBlock(x){
       return `<div class="h">${esc(catOf(cat).label.toUpperCase())}</div><table>${rs.map(r => `<tr><td>${r.paid}× ${esc(r.name)}${r.cort ? ` <small>(+${r.cort} cort.)</small>` : ''}</td><td class="n">${fmt(r.amount)}</td></tr>`).join('')}
         <tr class="sub"><td>Subtotal</td><td class="n">${fmt(sub)}</td></tr></table>`; }).join('')
     + `<div class="h">MEDIOS DE PAGO</div><table><tr><td>Efectivo</td><td class="n">${fmt(x.cash)}</td></tr><tr><td>Transferencias</td><td class="n">${fmt(x.qr)}</td></tr>${x.fiado || x.collected ? `<tr><td>Fiado pendiente</td><td class="n">${fmt(x.fiadoPend)}</td></tr>` : ''}${x.collected ? `<tr><td colspan="2"><small>Incluye cobros de fiado: ${fmt(x.collected)}</small></td></tr>` : ''}</table>
-    ${x.fiadoList.length ? `<div class="h">FIADOS PENDIENTES</div><table>${x.fiadoList.map(s => `<tr><td>${esc(s.ref)} <small>N° ${pad(s.n)}</small></td><td class="n">${fmt(s.total)}</td></tr>`).join('')}</table>` : ''}
+    ${x.fiadoList.length ? `<div class="h">FIADOS PENDIENTES</div><table>${x.fiadoList.map(s => `<tr><td>${esc(s.ref)} <small>N° ${pad(s.n)}</small></td><td class="n">${fmt(payPart(s, 'fiado'))}</td></tr>`).join('')}</table>` : ''}
     <div class="tot"><div class="tl">TOTAL</div><div class="ta">${fmt(x.total)}</div></div>`;
 }
 function arqueoTicketRows(E, upTo, cashSeen, bankSeen, cashBills){
@@ -1276,6 +1386,7 @@ function closeTicketHTML(E = curEvent()){
       <tr><td>Cortesías</td><td class="n">${x.cortUnits} u. (${fmt(x.cortValue)})</td></tr>
       ${x.disc ? `<tr><td>Promos y desc.</td><td class="n">${fmt(x.disc)}</td></tr>` : ''}
       <tr><td>Anuladas</td><td class="n">${x.voided.length} (${fmt(x.voidAmount)})</td></tr>${evOrdersIn(E).length ? `<tr><td>Encargos</td><td class="n">${evOrdersIn(E).length} (${evOrdersIn(E).filter(o => o.status !== 'entregado').length} sin entregar)</td></tr>` : ''}</table>
+    ${x.purTotal || x.costSold ? `<div class="h">COMPRAS Y GANANCIA</div><table>${x.purTotal ? `<tr><td>Compras</td><td class="n">${fmt(x.purTotal)}</td></tr><tr><td><small>caja ${fmt(x.purCash)} · cuenta ${fmt(x.purBank)}</small></td><td></td></tr>` : ''}${x.costSold ? `<tr><td>Costo de lo vendido</td><td class="n">${fmt(x.costSold)}</td></tr><tr><td><b>Ganancia estimada</b></td><td class="n"><b>${fmt(x.total - x.costSold)}</b></td></tr>` : ''}</table>` : ''}
     <div class="h">ARQUEO</div><table>${arqueoTicketRows(E, null, numOrNull(E.cashCounted), numOrNull(E.bankSeen), E.cashCountedBills)}</table>
     ${shifts.length > 1 || shifts.some(s => s.cashier) ? `<div class="h">TURNOS</div><table>${shifts.map(sh => { const t = summary(inRange(E, sh.start, sh.end));
       return `<tr><td>${sh.n}. ${esc(sh.cashier || '—')} ${hm(sh.start)}-${sh.end ? hm(sh.end) : 'sigue'}</td><td class="n">${fmt(t.total)}</td></tr>`; }).join('')}</table>` : ''}
@@ -1335,16 +1446,20 @@ function closeReport(E = curEvent()){
       <div class="kpi"><span>Ventas</span><b>${x.valid.length}</b> <span>N° ${pad(x.first)} a ${pad(x.last)}</span></div></div>
     ${x.fiado || x.collected ? `<section><h2>Fiados</h2><table>
       ${tr(['Vendido al fiado', fmt(x.fiado)])}${tr(['Pendiente de cobro', '<b>' + fmt(x.fiadoPend) + '</b>'])}${x.collected ? tr(['Cobros de fiado (incluidos en efectivo/transferencias)', fmt(x.collected)]) : ''}
-      ${x.fiadoList.map(s => tr([`&nbsp;&nbsp;Pendiente: ${esc(s.ref)} · N° ${pad(s.n)} · ${hm(s.ts)}`, fmt(s.total)])).join('')}
+      ${x.fiadoList.map(s => tr([`&nbsp;&nbsp;Pendiente: ${esc(s.ref)} · N° ${pad(s.n)} · ${hm(s.ts)}`, fmt(payPart(s, 'fiado'))])).join('')}
       ${x.cols.map(c => tr([`&nbsp;&nbsp;Cobrado ${hm(c.ts)}: ${esc(c.name)}${c.from ? ` (de ${esc(c.from)})` : ''} · ${c.method === 'qr' ? 'transferencia' : 'efectivo'}`, fmt(c.amount)])).join('')}</table></section>` : ''}
+    ${x.purTotal || x.costSold ? `<section><h2>Compras y ganancia</h2><table>
+      ${x.purs.map(pu => tr([`${hm(pu.ts)} · ${esc(pu.supplier || 'Sin proveedor')} · ${esc(pu.items.map(i => `${i.qty}× ${i.name}`).join(', '))} · ${BUY_PAY[pu.pay]}`, fmt(pu.total)])).join('')}
+      ${x.purTotal ? tr(['<b>Total compras</b>', '<b>' + fmt(x.purTotal) + '</b>']) : ''}
+      ${x.costSold ? tr(['Costo de lo vendido' + (x.noCost ? ` (${x.noCost} producto${x.noCost === 1 ? '' : 's'} sin costo cargado)` : ''), fmt(x.costSold)]) + tr(['<b>Ganancia estimada</b> (total vendido − costo)', '<b>' + fmt(x.total - x.costSold) + '</b>']) : ''}</table></section>` : ''}
     <section class="long"><h2>Ventas por producto</h2><table><thead><tr><th>Producto</th><th class="n">Vendidas</th><th class="n">Cortesía</th><th class="n">Promos/desc.</th><th class="n">Importe</th></tr></thead>
       ${ventas || '<tr><td colspan="5" class="muted">Sin ventas</td></tr>'}${tr(['TOTAL', '', '', '', fmt(x.total)], 'tot')}</table></section>
     <div class="cols">
       <section><h2>Arqueo de efectivo</h2><table>
-        ${tr(['Fondo inicial de caja', fmt(E.cashFund) + det(E.cashFundBills)])}${tr(['Ventas en efectivo', fmt(x.cash)])}${tr(['Debería haber', '<b>' + fmt(exp.cash) + '</b>'])}
+        ${tr(['Fondo inicial de caja', fmt(E.cashFund) + det(E.cashFundBills)])}${tr(['Ventas en efectivo', fmt(x.cash)])}${x.purCash ? tr(['Compras pagadas con caja', '−' + fmt(x.purCash)]) : ''}${tr(['Debería haber', '<b>' + fmt(exp.cash) + '</b>'])}
         ${tr(['Efectivo contado', (cashSeen === null ? '—' : fmt(cashSeen)) + det(E.cashCountedBills)])}${tr(['Diferencia', diff(cashSeen, exp.cash)])}</table></section>
       <section><h2>Cuenta (transferencias)</h2><table>
-        ${tr(['Saldo inicial', fmt(E.bankFund)])}${tr(['Transferencias', fmt(x.qr)])}${tr(['Debería haber', '<b>' + fmt(exp.bank) + '</b>'])}
+        ${tr(['Saldo inicial', fmt(E.bankFund)])}${tr(['Transferencias', fmt(x.qr)])}${x.purBank ? tr(['Compras pagadas con la cuenta', '−' + fmt(x.purBank)]) : ''}${tr(['Debería haber', '<b>' + fmt(exp.bank) + '</b>'])}
         ${tr(['Saldo visto', bankSeen === null ? '—' : fmt(bankSeen)])}${tr(['Diferencia', diff(bankSeen, exp.bank)])}</table></section></div>
     <div class="cols">
       <section><h2>Control</h2><table>
@@ -1372,7 +1487,12 @@ function exportCSV(E = curEvent()){
   L.push(['Cierre', E.org, E.eventName, dt(E.start), dt(E.end || Date.now())].map(q).join(';'), '');
   L.push(['Categoría', 'Producto', 'Vendidas', 'Cortesía', 'Descuentos', 'Importe', 'Stock inicial', 'Repos/ajustes', 'Encargos', 'Bajas', 'Stock final'].map(q).join(';'));
   x.rows.forEach(r => { const p = evProd(E, r.id); L.push([catOf(r.cat).label, r.name, r.paid, r.cort, Math.round(r.disc), Math.round(r.amount), p?.stockInit ?? '', p ? evRestock(E, p.id) : '', evOrderQty(E, r.id), evBajaQty(E, r.id), p?.stock ?? ''].map(q).join(';')); });
-  L.push('', [q('Efectivo'), x.cash].join(';'), [q('Transferencias'), x.qr].join(';'), [q('Fiado pendiente'), x.fiadoPend].join(';'), [q('Cobros de fiado (incluidos arriba)'), x.collected].join(';'), [q('TOTAL VENDIDO'), x.total].join(';'), '');
+  L.push('', [q('Efectivo'), x.cash].join(';'), [q('Transferencias'), x.qr].join(';'), [q('Fiado pendiente'), x.fiadoPend].join(';'), [q('Cobros de fiado (incluidos arriba)'), x.collected].join(';'), [q('TOTAL VENDIDO'), x.total].join(';'), [q('Compras'), x.purTotal].join(';'), [q('Costo de lo vendido'), Math.round(x.costSold)].join(';'), [q('Ganancia estimada'), Math.round(x.total - x.costSold)].join(';'), '');
+  if (x.purs.length){
+    L.push(['Compra', 'Fecha', 'Cajero', 'Proveedor', 'Producto', 'Cant', 'Costo unit', 'Subtotal', 'Pagada con', 'Nota'].map(q).join(';'));
+    x.purs.forEach((pu, n) => pu.items.forEach(i => L.push([n + 1, dt(pu.ts), pu.cashier || '', pu.supplier || '', i.name, i.qty, i.cost, i.qty * i.cost, BUY_PAY[pu.pay], pu.note || ''].map(q).join(';'))));
+    L.push('');
+  }
   if (x.cols.length){
     L.push(['Cobro de fiado', 'Fecha', 'Cajero', 'Nombre', 'Venta N°', 'De evento', 'Medio', 'Importe', 'Referencia'].map(q).join(';'));
     x.cols.forEach((c, i) => L.push([i + 1, dt(c.ts), c.cashier || '', c.name, pad(c.n), c.from || 'este', c.method === 'qr' ? 'transferencia' : 'efectivo', c.amount, c.note || ''].map(q).join(';')));
@@ -1393,7 +1513,7 @@ function exportCSV(E = curEvent()){
     L.push('');
   }
   L.push(['N° venta', 'Fecha', 'Cajero', 'Medio', 'Estado', 'Producto', 'Cant', 'Precio unit', 'Subtotal', 'Cortesía', 'Motivo', 'Ref / nombre'].map(q).join(';'));
-  E.sales.forEach(s => s.items.forEach(i => L.push([pad(s.n), dt(s.ts), s.cashier || '', s.method === 'qr' ? 'transferencia' : s.method, s.voided ? 'ANULADA' : s.method === 'fiado' ? (s.paidAt ? `COBRADO ${dt(s.paidAt)} (${s.paidMethod === 'qr' ? 'transf.' : 'efectivo'})` : 'PENDIENTE') : 'OK', i.name, i.qty, Math.round(i.unit * 100) / 100, Math.round(i.qty * i.unit), i.courtesy ? 'SI' : i.promo ? 'PROMO' : '', i.reason || '', s.ref || ''].map(q).join(';'))));
+  E.sales.forEach(s => s.items.forEach(i => L.push([pad(s.n), dt(s.ts), s.cashier || '', s.method === 'qr' ? 'transferencia' : s.method === 'mixto' ? `combinado (${mixText(s)})` : s.method, s.voided ? 'ANULADA' : hasFiado(s) ? (s.paidAt ? `COBRADO ${dt(s.paidAt)} (${s.paidMethod === 'qr' ? 'transf.' : 'efectivo'})` : 'PENDIENTE') : 'OK', i.name, i.qty, Math.round(i.unit * 100) / 100, Math.round(i.qty * i.unit), i.courtesy ? 'SI' : i.promo ? 'PROMO' : '', i.reason || '', s.ref || ''].map(q).join(';'))));
   download(`cierre-${evSlug(E)}.csv`, '﻿' + L.join('\r\n'), 'text/csv');
 }
 function saveEventFile(E){
@@ -1430,8 +1550,8 @@ function newEvent(){
       <div class="mfoot"><button class="btn" data-act="close">Cancelar</button><button class="btn danger" id="neOk">Cerrar y empezar</button></div>`);
     $('#neOk').onclick = () => {
       const ev = snapshot(), withFile = $('#neFile').checked, name = $('#neName').value.trim() || 'Evento';
-      pendingSales().forEach(s => S.debts.push({id:uid(), eventName:S.config.eventName, n:s.n, ts:s.ts, name:s.ref, total:s.total, items:s.items.map(i => `${i.qty}× ${i.name}`).join(', ')}));
-      S.collections = [];
+      pendingSales().forEach(s => S.debts.push({id:uid(), eventName:S.config.eventName, n:s.n, ts:s.ts, name:s.ref, total:payPart(s, 'fiado'), items:s.items.map(i => `${i.qty}× ${i.name}`).join(', ')}));
+      S.collections = []; S.purchases = [];
       S.orders = activeOrders();
       S.archive.push(ev);
       if (withFile) saveEventFile(ev);
@@ -1574,6 +1694,9 @@ const ACT = {
   licNew: () => licenseScreen({}, true),
   newOrder: () => startOrder(),
   pickContact: () => pickContact(),
+  newBuy: () => newBuy(),
+  delBuy: b => delBuy(b.dataset.id),
+  payMix: () => payMixed(cartTotal(), view === 'nuevoEncargo' ? orderDraft.name : '', (method, extra) => finalize(method, extra)),
   cancelOrderDraft: () => { exitOrderMode(); view = 'encargos'; render(); },
   saveOrder: () => finalize(null),
   orderStatus: b => setOrderStatus(b.dataset.id, b.dataset.s),
