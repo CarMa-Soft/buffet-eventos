@@ -987,7 +987,7 @@ function newBuy(){
     <label>¿Qué se compró?</label><select id="bProd">${options()}</select>
     <div id="bNew" style="display:none"><label>Nombre del insumo</label><input type="text" id="bNewName" placeholder="Ej: Mayonesa"></div>
     <div id="bDescBox" style="display:none"><label>Descripción del gasto</label><input type="text" id="bDesc" placeholder="Ej: Garrafa de gas 10 kg"></div>
-    <div class="grid2"><div id="bQtyBox"><label>Cantidad</label><div class="billrow" style="grid-template-columns:1fr 100px;padding:0"><input type="number" id="bQty" min="0" step="any" inputmode="decimal" placeholder="0"><select id="bUnit"></select></div></div>
+    <div class="grid2"><div id="bQtyBox"><label>Cantidad</label><div class="billrow" style="grid-template-columns:minmax(0,1fr) 140px;padding:0"><input type="number" id="bQty" min="0" step="any" inputmode="decimal" placeholder="0"><select id="bUnit"></select></div></div>
       <div><label>Total pagado</label><input type="number" id="bTot" min="0" inputmode="numeric" placeholder="$"></div></div>
     <p class="help" id="bInfo" style="font-weight:700;color:var(--ok)"></p>
     <button class="btn" id="bAdd" style="margin-top:6px;width:100%">+ Agregar a la compra</button>
