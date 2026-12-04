@@ -1063,7 +1063,7 @@ function delBuy(id){
 }
 // Editor de la receta de un producto: filas [insumo (o uno nuevo)] [cantidad] [unidad]
 function recipeEditor(box, rows){
-  const opt = r => `<option value="new" ${r.sid === 'new' ? 'selected' : ''}>➕ Nuevo insumo…</option>` + S.supplies.map(su => `<option value="${su.id}" ${su.id === r.sid ? 'selected' : ''}>${esc(su.name)}</option>`).join('');
+  const opt = r => `<option value="" ${!r.sid ? 'selected' : ''}>Elegí un insumo…</option><option value="new" ${r.sid === 'new' ? 'selected' : ''}>➕ Nuevo insumo…</option>` + S.supplies.map(su => `<option value="${su.id}" ${su.id === r.sid ? 'selected' : ''}>${esc(su.name)}</option>`).join('');
   const draw = () => {
     box.innerHTML = rows.map((r, i) => { const su = supplyOf(r.sid), us = unitsFor(su?.base);
       return `<div class="billrow" style="grid-template-columns:minmax(0,1fr) 80px 110px 40px;margin-top:6px"><select data-i="${i}" class="rsel">${opt(r)}</select>
@@ -1076,7 +1076,7 @@ function recipeEditor(box, rows){
     box.querySelectorAll('.runit').forEach(e => e.onchange = () => rows[e.dataset.i].unit = e.value);
     box.querySelectorAll('.rname').forEach(e => e.oninput = () => rows[e.dataset.i].name = e.value);
     box.querySelectorAll('[data-rdel]').forEach(b => b.onclick = () => { rows.splice(+b.dataset.rdel, 1); draw(); });
-    box.querySelector('#rAdd').onclick = () => { const su = S.supplies[0]; rows.push(su ? {sid:su.id, qty:0, unit:su.base === 'u' ? 'u' : su.base} : {sid:'new', qty:0, unit:'u', name:''}); draw(); };
+    box.querySelector('#rAdd').onclick = () => { rows.push({sid:'', qty:0, unit:'u', name:''}); draw(); box.querySelectorAll('.rsel')[rows.length - 1]?.focus(); };
   };
   draw();
 }
@@ -1084,7 +1084,10 @@ function recipeEditor(box, rows){
 function readRecipe(rows){
   const out = [];
   for (const r of rows){
-    if (!(+r.qty > 0)){ toast('Poné la cantidad de cada insumo', 'bad'); return null; }
+    const blank = !r.sid || (r.sid === 'new' && !String(r.name || '').trim());
+    if (blank && !(+r.qty > 0)) continue; // fila agregada y no completada: se ignora
+    if (!r.sid){ toast('Elegí el insumo de cada fila (o quitala con ✕)', 'bad'); return null; }
+    if (!(+r.qty > 0)){ toast(`Poné la cantidad de ${r.sid === 'new' ? String(r.name || '').trim() || 'cada insumo' : supplyOf(r.sid)?.name}`, 'bad'); return null; }
     let sid = r.sid;
     if (sid === 'new'){
       const name = String(r.name || '').trim(); if (!name){ toast('Poné el nombre del insumo nuevo', 'bad'); return null; }
@@ -1092,6 +1095,7 @@ function readRecipe(rows){
       if (ex) sid = ex.id; else { const su = {id:uid(), name, base:UNITS[r.unit].base, stock:0, stockInit:0, cost:0}; S.supplies.push(su); sid = su.id; }
     }
     const su = supplyOf(sid); if (UNITS[r.unit].base !== su.base){ toast(`${su.name} se mide en ${suUnit(su)}`, 'bad'); return null; }
+    if (out.some(o => o.sid === sid)){ toast(`${su.name} está dos veces: dejá una sola fila`, 'bad'); return null; }
     out.push({sid, qty:+r.qty * UNITS[r.unit].f});
   }
   return out;
