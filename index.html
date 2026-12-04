@@ -414,19 +414,35 @@ const costLabel = su => !su.cost ? '—' : su.base === 'g' ? fmt(su.cost * 1000)
 const supplyOf = id => (S.supplies || []).find(x => x.id === id);
 const recipeOf = pid => (prod(pid)?.recipe || []).map(r => ({su:supplyOf(r.sid), per:+r.qty})).filter(r => r.su && r.per > 0);
 const hasRecipe = pid => recipeOf(pid).length > 0;
-const stockOf = p => hasRecipe(p.id) ? Math.max(0, Math.floor(Math.min(...recipeOf(p.id).map(r => r.su.stock / r.per)) + 1e-6)) : p.stock;
-const costOf = p => hasRecipe(p.id) ? recipeOf(p.id).reduce((a, r) => a + (+r.su.cost || 0) * r.per, 0) : (+p.cost || 0);
+// Combo: un producto que incluye otros (p.combo = [{pid, qty}]). Se vende como uno y se desarma en sus productos.
+const comboOf = pid => (prod(pid)?.combo || []).filter(c => prod(c.pid) && !prod(c.pid).combo?.length && +c.qty > 0);
+const isCombo = pid => comboOf(pid).length > 0;
+const expandCombos = lines => lines.flatMap(l => isCombo(l.pid) ? comboOf(l.pid).map(c => ({pid:c.pid, qty:c.qty * l.qty})) : [l]);
+const stockOf = p => isCombo(p.id) ? Math.max(0, Math.min(...comboOf(p.id).map(c => Math.floor(stockOf(prod(c.pid)) / c.qty)))) : hasRecipe(p.id) ? Math.max(0, Math.floor(Math.min(...recipeOf(p.id).map(r => r.su.stock / r.per)) + 1e-6)) : p.stock;
+const costOf = p => isCombo(p.id) ? comboOf(p.id).reduce((a, c) => a + costOf(prod(c.pid)) * c.qty, 0) : hasRecipe(p.id) ? recipeOf(p.id).reduce((a, r) => a + (+r.su.cost || 0) * r.per, 0) : (+p.cost || 0);
 const limitingSupply = p => recipeOf(p.id).reduce((m, r) => !m || r.su.stock / r.per < m.su.stock / m.per ? r : m, null)?.su;
 // Productos que usan un insumo y cuánto lleva cada uno
 const usersOf = sid => S.products.map(x => ({p:x, per:+(x.recipe || []).find(r => r.sid === sid)?.qty || 0})).filter(u => u.per > 0);
 const reachText = (sid, amount) => usersOf(sid).map(u => `${fmtQ(Math.floor(amount / u.per + 1e-6))} ${u.p.name}`).join(' o ');
 // ¿Alcanza el stock para estas líneas? Devuelve null si alcanza, o el motivo si no
+// Ítems de una venta a partir del pedido. Un combo se desarma en sus productos y su precio se reparte en proporción
+// a los precios de lista (la diferencia queda como descuento), así cada producto suma lo suyo en tickets, stock y cierre.
+function buildItems(lines){
+  return lines.flatMap(l => {
+    const p = prod(l.pid), lineTot = lineTotal(l);
+    if (!isCombo(p.id)) return [{pid:p.id, name:p.name, emoji:p.emoji, cat:p.cat, qty:l.qty, unit:lineTot / l.qty, list:p.price, cost:costOf(p), use:useFor(p.id, l.qty), courtesy:l.courtesy, reason:l.reason, promo:promoApplies(l)}];
+    const comps = comboOf(p.id), listTot = comps.reduce((a, c) => a + prod(c.pid).price * c.qty, 0), qTot = comps.reduce((a, c) => a + c.qty, 0);
+    return comps.map((c, k) => { const x = prod(c.pid), q = c.qty * l.qty, share = listTot ? lineTot * x.price * c.qty / listTot : lineTot * c.qty / qTot;
+      return {pid:x.id, name:x.name, emoji:x.emoji, cat:x.cat, qty:q, unit:share / q, list:x.price, cost:costOf(x), use:useFor(x.id, q), courtesy:l.courtesy, reason:l.reason, combo:p.name, comboHead:k === 0, comboQty:l.qty}; });
+  });
+}
 function stockProblem(lines){
-  const need = {}, needP = {};
+  lines = expandCombos(lines);
+  const need = {}, needP = {}, missing = [];
   lines.forEach(l => { if (hasRecipe(l.pid)) recipeOf(l.pid).forEach(r => need[r.su.id] = (need[r.su.id] || 0) + r.per * l.qty); else needP[l.pid] = (needP[l.pid] || 0) + l.qty; });
-  for (const [pid, q] of Object.entries(needP)){ const x = prod(pid); if (x && q > x.stock) return x.stock <= 0 ? `Sin stock de ${x.name}` : `Solo quedan ${x.stock} de ${x.name}`; }
-  for (const [sid, q] of Object.entries(need)){ const su = supplyOf(sid); if (q > su.stock + 1e-6) return `No alcanza ${su.name}: queda ${fmtAmt(Math.max(0, su.stock), su.base)}`; }
-  return null;
+  for (const [pid, q] of Object.entries(needP)){ const x = prod(pid); if (x && q > x.stock) missing.push(x.stock <= 0 ? `${x.name} (sin stock)` : `${x.name} (quedan ${x.stock})`); }
+  for (const [sid, q] of Object.entries(need)){ const su = supplyOf(sid); if (q > su.stock + 1e-6) missing.push(`${su.name} (queda ${fmtAmt(Math.max(0, su.stock), su.base)})`); }
+  return missing.length ? `No alcanza: falta${missing.length > 1 ? 'n' : ''} ${missing.join(', ')}` : null;
 }
 // Qué insumos usa una cantidad de un producto (se guarda en la venta, por si después cambia la receta)
 const useFor = (pid, qty) => hasRecipe(pid) ? recipeOf(pid).map(r => ({sid:r.su.id, qty:r.per * qty})) : null;
@@ -455,10 +471,10 @@ function migrateSupplies(){
   }
   S.recipeModel = 2; save();
 }
-const lowList = () => S.products.filter(p => p.active && stockOf(p) <= p.low);
+const lowList = () => S.products.filter(p => p.active && !isCombo(p.id) && stockOf(p) <= p.low);
 
 /* ============ UI base ============ */
-function toast(msg, kind = ''){ const t = document.createElement('div'); t.className = 'toast ' + kind; t.textContent = msg; $('#toasts').appendChild(t); setTimeout(() => t.remove(), 2600); }
+function toast(msg, kind = ''){ const t = document.createElement('div'); t.className = 'toast ' + kind; t.textContent = msg; $('#toasts').appendChild(t); setTimeout(() => t.remove(), Math.max(2600, msg.length * 70)); }
 function openModal(html, wide = false){ const m = $('#modal'); m.innerHTML = `<div class="mbox ${wide ? 'wide' : ''}">${html}</div>`; m.classList.add('open'); const f = m.querySelector('[autofocus]'); if (f) setTimeout(() => { f.focus(); f.select && f.select(); }, 40); }
 function closeModal(){ const m = $('#modal'); m.classList.remove('open'); m.innerHTML = ''; delete m.dataset.lock; }
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && !$('#modal').dataset.lock) closeModal(); });
@@ -707,7 +723,7 @@ function finalizeOrder(method, extra = {}){
   const name = orderDraft.name.trim(), phone = orderDraft.phone.trim();
   if (!name){ toast('Poné el nombre del cliente', 'bad'); closeModal(); $('#odName')?.focus(); return; }
   { const why = stockProblem(cart); if (S.config.blockNoStock && why){ toast(why, 'bad'); return; } }
-  const items = cart.map(l => { const p = prod(l.pid); return {pid:p.id, name:p.name, emoji:p.emoji, cat:p.cat, qty:l.qty, unit:lineTotal(l) / l.qty, list:p.price, cost:costOf(p), use:useFor(p.id, l.qty), courtesy:l.courtesy, reason:l.reason, promo:promoApplies(l)}; });
+  const items = buildItems(cart);
   items.sort((a, b) => a.cat > b.cat ? 1 : -1);
   items.forEach(consumeItem); // se reserva al encargar
   S.orderSeq = (S.orderSeq || 0) + 1;
@@ -824,7 +840,7 @@ function pageOrders(){
 function finalize(method, extra = {}){
   if (view === 'nuevoEncargo') return finalizeOrder(method, extra);
   { const why = stockProblem(cart); if (S.config.blockNoStock && why){ toast(why, 'bad'); return; } }
-  const items = cart.map(l => { const p = prod(l.pid); return {pid:p.id, name:p.name, emoji:p.emoji, cat:p.cat, qty:l.qty, unit:lineTotal(l) / l.qty, list:p.price, cost:costOf(p), use:useFor(p.id, l.qty), courtesy:l.courtesy, reason:l.reason, promo:promoApplies(l)}; });
+  const items = buildItems(cart);
   items.sort((a, b) => a.cat > b.cat ? 1 : -1);
   const total = Math.round(items.reduce((a, i) => a + i.qty * i.unit, 0));
   const before = new Set(lowList().map(p => p.id));
@@ -924,12 +940,12 @@ function pageProducts(){
           <td class="muted" style="font-size:13px">${usersOf(su.id).map(u => `${esc(u.p.name)} ${fmtAmt(u.per, su.base)}`).join(' · ') || 'ningún producto'}</td><td style="font-size:13px">${reachText(su.id, su.stock) || '—'}</td>
           <td class="n"><div class="row" style="justify-content:flex-end;gap:6px"><button class="btn sm" data-act="writeOffSupply" data-id="${su.id}" ${su.stock > 0 ? '' : 'disabled'}>− Baja</button><button class="btn sm" data-act="editSupply" data-id="${su.id}">Editar</button></div></td></tr>`).join('')}</table>` : '<p class="muted">Todavía no hay insumos. Se cargan en cada producto, acá o al registrar una compra.</p>'}</div>
     ${catIds(S.products).map(cat => `<div class="card" style="border-top:5px solid ${catOf(cat).color}"><h3 style="margin-bottom:6px">${catOf(cat).icon} ${esc(catOf(cat).label)}</h3>
-      ${S.products.filter(p => p.cat === cat).map((p, i, arr) => { const st = stockOf(p), rec = hasRecipe(p.id), max = rec ? Math.max(st, p.low * 4, 1) : Math.max(p.stockInit + restockOf(p.id), p.stock, 1), cls = st <= 0 ? 'out' : st <= p.low ? 'low' : '';
+      ${S.products.filter(p => p.cat === cat).map((p, i, arr) => { const st = stockOf(p), rec = hasRecipe(p.id) || isCombo(p.id), max = rec ? Math.max(st, p.low * 4, 1) : Math.max(p.stockInit + restockOf(p.id), p.stock, 1), cls = st <= 0 ? 'out' : st <= p.low ? 'low' : '';
         return `<div class="prod-row ${p.active ? '' : 'inactive'}"><div class="ord"><button data-act="moveProd" data-id="${p.id}" data-d="-1" title="Subir" ${i === 0 ? 'disabled' : ''}>▲</button><button data-act="moveProd" data-id="${p.id}" data-d="1" title="Bajar" ${i === arr.length - 1 ? 'disabled' : ''}>▼</button></div><div class="em">${esc(p.emoji)}</div>
           <div><b>${esc(p.name)}</b> ${p.active ? '' : '<span class="badge">oculto</span>'}<div class="bar ${cls}"><i style="width:${Math.max(0, Math.min(100, st / max * 100))}%"></i></div>${stockLine(p)}</div>
           <div class="hide-m"><b>${fmt(p.price)}</b>${costOf(p) ? `<div class="muted" style="font-size:12px">costo ${fmt(costOf(p))}</div>` : ''}</div>
           <div class="hide-m">Stock: <b style="color:${cls === 'out' ? 'var(--bad)' : cls === 'low' ? 'var(--warn)' : 'inherit'}">${st}</b> <span class="muted">/ mín ${p.low}</span></div>
-          <div class="row">${rec ? '' : `<button class="btn sm" data-act="restock" data-id="${p.id}">+ Stock</button>`}<button class="btn sm" data-act="writeOff" data-id="${p.id}" ${st > 0 ? '' : 'disabled'}>− Baja</button><button class="btn sm" data-act="editProduct" data-id="${p.id}">Editar</button></div></div>`; }).join('') || '<div class="empty">Sin productos</div>'}</div>`).join('')}
+          <div class="row">${rec ? '' : `<button class="btn sm" data-act="restock" data-id="${p.id}">+ Stock</button>`}${isCombo(p.id) ? '' : `<button class="btn sm" data-act="writeOff" data-id="${p.id}" ${st > 0 ? '' : 'disabled'}>− Baja</button>`}<button class="btn sm" data-act="editProduct" data-id="${p.id}">Editar</button></div></div>`; }).join('') || '<div class="empty">Sin productos</div>'}</div>`).join('')}
   </div>`;
 }
 function editCat(id){
@@ -1090,6 +1106,20 @@ function recipeEditor(box, rows){
   };
   draw();
 }
+// Editor de combo: filas [producto] [cantidad] [✕]; no se puede incluir otro combo ni el mismo producto
+function comboEditor(box, rows, selfId){
+  const opts = r => '<option value="">Elegí un producto…</option>' + S.products.filter(x => x.id !== selfId && !isCombo(x.id)).map(x => `<option value="${x.id}" ${x.id === r.pid ? 'selected' : ''}>${esc(x.emoji)} ${esc(x.name)}</option>`).join('');
+  const draw = () => {
+    box.innerHTML = rows.map((r, i) => `<div class="billrow" style="grid-template-columns:minmax(0,1fr) 80px 40px;margin-top:6px"><select data-i="${i}" class="csel">${opts(r)}</select>
+        <input type="number" min="1" step="1" data-i="${i}" class="cqty" value="${r.qty || 1}"><button class="btn sm" data-cdel="${i}">✕</button></div>`).join('')
+      + '<button class="btn sm" id="cAdd" style="margin-top:8px">+ Agregar producto al combo</button>';
+    box.querySelectorAll('.csel').forEach(e => e.onchange = () => rows[e.dataset.i].pid = e.value);
+    box.querySelectorAll('.cqty').forEach(e => e.oninput = () => rows[e.dataset.i].qty = Math.max(0, Math.floor(+e.value || 0)));
+    box.querySelectorAll('[data-cdel]').forEach(x => x.onclick = () => { rows.splice(+x.dataset.cdel, 1); draw(); });
+    box.querySelector('#cAdd').onclick = () => { rows.push({pid:'', qty:1}); draw(); box.querySelectorAll('.csel')[rows.length - 1]?.focus(); };
+  };
+  draw();
+}
 // Lee las filas: crea los insumos nuevos y devuelve [{sid, qty en unidad base}] (o null si falta algo)
 function readRecipe(rows){
   const out = [];
@@ -1233,6 +1263,7 @@ function priceSigns(){
   };
 }
 function stockLine(p){
+  if (isCombo(p.id)) return `<div class="muted" style="font-size:12px;margin-top:3px">🍱 Incluye: ${comboOf(p.id).map(c => `${fmtQ(c.qty)}× ${esc(prod(c.pid).name)}`).join(' + ')}<span class="show-m"> · alcanza para <b>${stockOf(p)}</b></span></div>`;
   if (hasRecipe(p.id)) return `<div class="muted" style="font-size:12px;margin-top:3px">Lleva: ${recipeOf(p.id).map(r => `${esc(r.su.name)} ${fmtAmt(r.per, r.su.base)}`).join(' + ')}<span class="show-m"> · alcanza para <b>${stockOf(p)}</b></span></div>`;
   const rep = restockOf(p.id), baj = S.restocks.filter(r => r.pid === p.id && r.type === 'baja').reduce((a, r) => a - r.qty, 0);
   return `<div class="muted" style="font-size:12px;margin-top:3px">Inicial: <b>${p.stockInit}</b>${rep ? ` · repuesto ${rep > 0 ? '+' : ''}${rep}` : ''}${baj ? ` · bajas −${baj}` : ''}<span class="show-m"> · ahora <b>${p.stock}</b></span></div>`;
@@ -1245,8 +1276,9 @@ function editProduct(id){
     <div class="seg" id="catSeg">${Object.keys(CATS).map(k => `<button class="${k === cat ? 'on' : ''}" data-c="${k}" style="--cc:${catOf(k).color}">${catOf(k).icon} ${esc(catOf(k).label)}</button>`).join('')}</div>
     <div class="grid2"><div><label>Nombre</label><input type="text" id="pName" value="${esc(p.name)}" autofocus></div>
       <div><label>Emoji / ícono</label><input type="text" id="pEmoji" value="${esc(p.emoji)}" placeholder="🍔" maxlength="4"></div></div>
-    <div class="grid2"><div><label>Precio de venta</label><input type="number" id="pPrice" min="0" value="${p.price}"><label>Costo <span class="muted" style="font-weight:400">(opcional, lo actualizan las compras)</span></label><input type="number" id="pCost" min="0" value="${id && hasRecipe(id) ? Math.round(costOf(p)) : p.cost || ''}" placeholder="0" ${id && hasRecipe(id) ? 'disabled' : ''}></div>
-      <div><label>Stock ${id ? 'actual' : 'inicial'}</label><input type="number" id="pStock" value="${p.stock}" ${id && hasRecipe(id) ? 'disabled' : ''}>${id && hasRecipe(id) ? `<p class="help">Se calcula con los insumos: alcanza para <b>${stockOf(p)}</b>.</p>` : ''}${id ? `<p class="help">Stock inicial del evento: <b>${p.stockInit}</b></p>` : ''}</div></div>
+    <div class="grid2"><div><label>Precio de venta</label><input type="number" id="pPrice" min="0" value="${p.price}"><label>Costo <span class="muted" style="font-weight:400">(opcional, lo actualizan las compras)</span></label><input type="number" id="pCost" min="0" value="${id && (hasRecipe(id) || isCombo(id)) ? Math.round(costOf(p)) : p.cost || ''}" placeholder="0" ${id && (hasRecipe(id) || isCombo(id)) ? 'disabled' : ''}></div>
+      <div><label>Stock ${id ? 'actual' : 'inicial'}</label><input type="number" id="pStock" value="${p.stock}" ${id && (hasRecipe(id) || isCombo(id)) ? 'disabled' : ''}>${id && (hasRecipe(id) || isCombo(id)) ? `<p class="help">Se calcula con los insumos: alcanza para <b>${stockOf(p)}</b>.</p>` : ''}${id ? `<p class="help">Stock inicial del evento: <b>${p.stockInit}</b></p>` : ''}</div></div>
+    <div style="background:#fff4e6;border-radius:12px;padding:4px 12px 12px;margin-top:12px"><label>🍱 Combo <span class="muted" style="font-weight:400">(opcional: si este producto es un combo, cargá qué incluye; el precio de venta es el del combo)</span></label><div id="pCombo"></div></div>
     <div style="background:#f1f3f5;border-radius:12px;padding:4px 12px 12px;margin-top:12px"><label>🧂 Insumos que lleva <span class="muted" style="font-weight:400">(opcional: si los cargás, el stock y el costo se calculan solos)</span></label><div id="pRec"></div></div>
     <div style="background:var(--ok-bg);border-radius:12px;padding:4px 12px 12px;margin-top:12px"><label>🏷️ Promoción <span class="muted" style="font-weight:400">(opcional, dejala vacía si no hay)</span></label>
       <div class="grid2"><div><label>Llevando (unidades)</label><input type="number" id="pPromoQty" min="2" value="${p.promoQty || ''}" placeholder="Ej: 2"></div>
@@ -1258,8 +1290,12 @@ function editProduct(id){
   document.querySelectorAll('#catSeg button').forEach(b => b.onclick = () => { cat = b.dataset.c; document.querySelectorAll('#catSeg button').forEach(x => x.classList.toggle('on', x === b)); });
   const recRows = (p.recipe || []).filter(r => supplyOf(r.sid)).map(r => ({name:supplyOf(r.sid).name, qty:+r.qty, unit:supplyOf(r.sid).base === 'u' ? 'u' : supplyOf(r.sid).base}));
   recipeEditor($('#pRec'), recRows);
+  const comboRows = (p.combo || []).filter(c => prod(c.pid)).map(c => ({pid:c.pid, qty:+c.qty}));
+  comboEditor($('#pCombo'), comboRows, id);
   $('#pSave').onclick = () => {
-    const recipe = readRecipe(recRows); if (recipe === null) return;
+    const combo = comboRows.filter(c => c.pid && +c.qty > 0).map(c => ({pid:c.pid, qty:+c.qty}));
+    let recipe = readRecipe(recRows); if (recipe === null) return;
+    if (combo.length && recipe.length){ toast('Un combo no lleva insumos propios: usa los de los productos que incluye', 'warn'); recipe = []; }
     const name = $('#pName').value.trim(); if (!name){ toast('Poné un nombre', 'bad'); return; }
     const data = {name, cat, emoji:$('#pEmoji').value.trim() || catOf(cat).icon, price:Math.max(0, Math.round(+$('#pPrice').value || 0)), cost:Math.max(0, Math.round(+$('#pCost').value || 0)), low:Math.max(0, +$('#pLow').value || 0), active:$('#pActive').checked};
     const promoQty = Math.floor(+$('#pPromoQty').value || 0), promoPrice = Math.round(+$('#pPromoPrice').value || 0);
@@ -1272,8 +1308,8 @@ function editProduct(id){
     if (id){
       const diff = stock - p.stock;
       if (diff){ if (S.sales.length) S.restocks.push({ts:Date.now(), pid:id, qty:diff, type:'ajuste'}); else p.stockInit += diff; }
-      Object.assign(p, data, {stock, recipe});
-    } else S.products.push({id:uid(), ...data, stock, stockInit:stock, recipe});
+      Object.assign(p, data, {stock, recipe, combo});
+    } else S.products.push({id:uid(), ...data, stock, stockInit:stock, recipe, combo});
     save(); closeModal(); render(); toast('Producto guardado', 'ok');
   };
   if (id) $('#pDel').onclick = () => {
@@ -1341,7 +1377,7 @@ function pageSales(){
       <input type="search" id="sq" placeholder="Buscar N°, código, nombre, producto o importe" value="${esc(salesFilter)}" style="max-width:340px"></div>
     <p class="help">Para verificar un ticket dudoso: buscá su código de 4 letras. Si no aparece, el ticket no salió de esta caja. También podés buscar por producto (ej: cerveza), por el nombre que anotaste al cobrar o por importe (ej: 5500 o $ 5.500).</p>${resumen}
     ${list.map(s => `<div class="sale ${s.voided ? 'voided' : ''}"><div><div class="sn">N° ${pad(s.n)}</div><div class="muted">${hm(s.ts)}${s.cashier ? '<br>' + esc(s.cashier) : ''}</div></div>
-      <div><div>${s.items.map(i => `${i.qty}× ${esc(i.name)}${i.courtesy ? ' 🎁' : i.promo ? ' 🏷️ (promo)' : i.unit < i.list ? ' (precio esp.)' : ''}`).join(', ')}</div>
+      <div><div>${s.items.map(i => `${i.qty}× ${esc(i.name)}${i.combo ? ` 🍱 ${esc(i.combo)}` : ''}${i.courtesy ? ' 🎁' : i.combo ? '' : i.promo ? ' 🏷️ (promo)' : i.unit < i.list ? ' (precio esp.)' : ''}`).join(', ')}</div>
         <div class="row" style="margin-top:4px;gap:6px"><b>${fmt(s.total)}</b>
         <span class="badge ${s.voided ? 'void' : s.method === 'mixto' ? (hasFiado(s) && !s.paidAt ? 'fiado' : 'cobrado') : hasFiado(s) && s.paidAt ? 'cobrado' : s.method}">${s.voided ? 'ANULADA' : s.method === 'mixto' ? `Combinado: ${mixText(s)}${hasFiado(s) ? (s.paidAt ? ' (fiado cobrado)' : ' (fiado pendiente)') : ''}` : s.method === 'fiado' ? (s.paidAt ? `Fiado cobrado ${hm(s.paidAt)} (${s.paidMethod === 'qr' ? 'transf.' : 'efectivo'})` : 'Fiado pendiente') : {efectivo:'Efectivo', qr:'Transferencia', cortesia:'Cortesía'}[s.method]}</span>
         ${s.ref ? `<span class="muted">${hasFiado(s) ? '👤' : 'Op:'} ${esc(s.ref)}</span>` : ''}${s.reprints ? `<span class="muted">· reimpresa ${s.reprints}×</span>` : ''}${s.orderId ? `<span class="muted">· 📋 encargo ${(o => o ? orderNum(o) + ' ' + esc(o.name) : '')(S.orders.find(o => o.id === s.orderId))}</span>` : ''}${s.payChanges?.length ? `<span class="muted">· pago corregido (antes: ${s.payChanges.map(c => PAY_LABEL[c.from]).join(', ')})</span>` : ''}
@@ -1454,12 +1490,13 @@ function summary(E = curEvent()){
   let costSold = 0; const noCost = new Set();
   valid.forEach(s => s.items.forEach(i => { const c = +i.cost || +evProd(E, i.pid)?.cost || 0; if (!c) noCost.add(i.pid); costSold += c * i.qty; }));
   const tk = {}; valid.forEach(s => Object.entries(s.tickets || {}).forEach(([k, v]) => tk[k] = (tk[k] || 0) + v));
+  const combos = {}; valid.forEach(s => s.items.forEach(i => { if (i.comboHead) combos[i.combo] = (combos[i.combo] || 0) + i.comboQty; }));
   const list = Object.values(rows);
   return {valid, voided, rows:list, cash:by('efectivo') + colBy('efectivo'), qr:by('qr') + colBy('qr'), total:valid.reduce((a, s) => a + s.total, 0),
     purs, purTotal:purs.reduce((a, pu) => a + pu.total, 0), purCash:purBy('caja'), purBank:purBy('cuenta'), purGastos:purs.reduce((a, pu) => a + pu.items.filter(i => i.kind === 'gasto').reduce((b, i) => b + i.total, 0), 0), costSold, noCost:noCost.size,
     fiado:by('fiado'), fiadoPend:fiadoPend.reduce((a, s) => a + payPart(s, 'fiado'), 0), fiadoList:fiadoPend, cols, collected:colBy('efectivo') + colBy('qr'),
     cortUnits:list.reduce((a, r) => a + r.cort, 0), cortValue:list.reduce((a, r) => a + r.cortValue, 0), disc:list.reduce((a, r) => a + r.disc, 0),
-    voidAmount:voided.reduce((a, s) => a + s.total, 0), tk,
+    voidAmount:voided.reduce((a, s) => a + s.total, 0), tk, combos,
     first:E.sales.length ? E.sales[0].n : 0, last:E.sales.length ? E.sales[E.sales.length - 1].n : 0};
 }
 // Lo que debería haber en caja y en la cuenta, acumulado desde el inicio del evento hasta "upTo"
@@ -1535,7 +1572,7 @@ function pageClose(){
         const sub = rs.reduce((a, r) => ({paid:a.paid + r.paid, cort:a.cort + r.cort, amount:a.amount + r.amount, disc:a.disc + r.disc}), {paid:0, cort:0, amount:0, disc:0});
         return rs.map(r => `<tr><td>${esc(r.emoji)} ${esc(r.name)}</td><td class="n">${r.paid}</td><td class="n">${r.cort || ''}</td>${x.disc ? `<td class="n">${r.disc ? fmt(r.disc) : ''}</td>` : ''}<td class="n">${fmt(r.amount)}</td></tr>`).join('')
           + `<tr class="sub"><td>Subtotal ${esc(catOf(cat).label)}</td><td class="n">${sub.paid}</td><td class="n">${sub.cort || ''}</td>${x.disc ? `<td class="n">${sub.disc ? fmt(sub.disc) : ''}</td>` : ''}<td class="n">${fmt(sub.amount)}</td></tr>`; }).join('')}
-      <tr class="sub" style="font-size:18px"><td>TOTAL</td><td></td><td></td>${x.disc ? '<td></td>' : ''}<td class="n">${fmt(x.total)}</td></tr></table></div>
+      <tr class="sub" style="font-size:18px"><td>TOTAL</td><td></td><td></td>${x.disc ? '<td></td>' : ''}<td class="n">${fmt(x.total)}</td></tr></table>${Object.keys(x.combos).length ? `<p class="help" style="margin-top:8px">🍱 Combos vendidos: ${Object.entries(x.combos).map(([n, q]) => `<b>${esc(n)}</b> × ${q}`).join(' · ')} <span class="muted">(ya incluidos arriba en cada producto)</span></p>` : ''}</div>
     <div class="card"><h3>Arqueo</h3>${x.purCash || x.purBank ? `<p class="help">"Debería haber" ya descuenta las compras pagadas: caja −${fmt(x.purCash)} · cuenta −${fmt(x.purBank)}</p>` : ''}<div class="grid2">
       ${arqueoBlock(live, 'Efectivo', '💵', 'cFund', 'cCount', E.cashFund, exp.cash, numOrNull(E.cashCounted), 'Fondo inicial de caja (cambio)', 'Efectivo contado', {fund:E.cashFundBills, seen:E.cashCountedBills})}
       ${arqueoBlock(live, 'Cuenta (transferencias)', '🏦', 'cBank', 'cBankSeen', E.bankFund, exp.bank, numOrNull(E.bankSeen), 'Saldo inicial de la cuenta', 'Saldo actual de la cuenta')}
@@ -1624,7 +1661,7 @@ function closeTicketHTML(E = curEvent()){
     <div class="h">CONTROL</div><table>
       <tr><td>Ventas válidas</td><td class="n">${x.valid.length}</td></tr><tr><td>Numeración</td><td class="n">${pad(x.first)}–${pad(x.last)}</td></tr>
       ${Object.entries(x.tk).map(([k, v]) => `<tr><td>Tickets ${k === 'mixto' ? 'mixtos' : esc(catOf(k).label.toLowerCase())}</td><td class="n">${v}</td></tr>`).join('')}
-      <tr><td>Cortesías</td><td class="n">${x.cortUnits} u. (${fmt(x.cortValue)})</td></tr>
+      <tr><td>Cortesías</td><td class="n">${x.cortUnits} u. (${fmt(x.cortValue)})</td></tr>${Object.entries(x.combos).map(([n, q]) => `<tr><td>Combo ${esc(n)}</td><td class="n">${q}</td></tr>`).join('')}
       ${x.disc ? `<tr><td>Promos y desc.</td><td class="n">${fmt(x.disc)}</td></tr>` : ''}
       <tr><td>Anuladas</td><td class="n">${x.voided.length} (${fmt(x.voidAmount)})</td></tr>${evOrdersIn(E).length ? `<tr><td>Encargos</td><td class="n">${evOrdersIn(E).length} (${evOrdersIn(E).filter(o => o.status !== 'entregado').length} sin entregar)</td></tr>` : ''}</table>
     ${x.purTotal || x.costSold ? `<div class="h">COMPRAS Y GANANCIA</div><table>${x.purTotal ? `<tr><td>Compras</td><td class="n">${fmt(x.purTotal)}</td></tr><tr><td><small>caja ${fmt(x.purCash)} · cuenta ${fmt(x.purBank)}</small></td><td></td></tr>` : ''}${x.purGastos ? `<tr><td>Gastos generales</td><td class="n">${fmt(x.purGastos)}</td></tr>` : ''}${x.costSold || x.purGastos ? `<tr><td>Costo de lo vendido</td><td class="n">${fmt(x.costSold)}</td></tr><tr><td><b>Ganancia estimada</b></td><td class="n"><b>${fmt(x.total - x.costSold - x.purGastos)}</b></td></tr>` : ''}</table>` : ''}
@@ -1739,6 +1776,7 @@ function exportCSV(E = curEvent()){
     x.purs.forEach((pu, n) => pu.items.forEach(i => L.push([n + 1, dt(pu.ts), pu.cashier || '', pu.supplier || '', (i.kind === 'gasto' ? 'Gasto: ' : '') + i.name, i.kind === 'gasto' ? '' : i.kind === 'supply' ? fmtAmt(i.qty, i.base || supplyOf(i.sid)?.base) : fmtQ(i.qty), Math.round(i.cost * 100) / 100, Math.round(i.total ?? i.qty * i.cost), BUY_PAY[pu.pay], pu.note || ''].map(q).join(';'))));
     L.push('');
   }
+  if (Object.keys(x.combos).length){ L.push(['Combo', 'Vendidos'].map(q).join(';')); Object.entries(x.combos).forEach(([n, c]) => L.push([q(n), c].join(';'))); L.push(''); }
   if (x.cols.length){
     L.push(['Cobro de fiado', 'Fecha', 'Cajero', 'Nombre', 'Venta N°', 'De evento', 'Medio', 'Importe', 'Referencia'].map(q).join(';'));
     x.cols.forEach((c, i) => L.push([i + 1, dt(c.ts), c.cashier || '', c.name, pad(c.n), c.from || 'este', c.method === 'qr' ? 'transferencia' : 'efectivo', c.amount, c.note || ''].map(q).join(';')));
