@@ -885,7 +885,7 @@ function pageProducts(){
       <p class="help">Tocá un rubro para cambiarle el nombre, el ícono o el color. El orden es el de la pantalla de venta.</p>
       <div>${S.cats.map((c, i) => `<span class="catchip" style="--cc:${c.color}"><span data-act="editCat" data-id="${c.id}" style="cursor:pointer">${esc(c.icon)} ${esc(c.label)} <span class="muted" style="font-weight:400">(${S.products.filter(p => p.cat === c.id).length})</span></span>
         ${i > 0 ? `<button class="btn sm" style="padding:2px 8px" data-act="moveCat" data-id="${c.id}" data-d="-1" title="Mover antes">◀</button>` : ''}</span>`).join('')}</div></div>
-    <div class="card"><div class="row between"><h3>🧂 Insumos</h3><button class="btn sm" data-act="editSupply">+ Nuevo insumo</button></div>
+    <div class="card"><div class="row between"><h3>🧂 Insumos</h3><div class="row"><label class="btn sm" style="margin:0">📥 Importar<input type="file" accept=".json" id="supImport" style="display:none"></label>${S.supplies.length ? '<button class="btn sm" data-act="exportSupplies">📤 Exportar</button>' : ''}<button class="btn sm" data-act="editSupply">+ Nuevo insumo</button></div></div>
       <p class="help">Lo que se compra para armar los productos (pan, medallón, mayonesa…). Indicá para cuántos productos alcanza cada unidad: el stock y el costo de esos productos se calculan solos.</p>
       ${S.supplies.length ? `<table><tr><th>Insumo</th><th class="n">Stock</th><th class="n">Costo</th><th>1 unidad alcanza para</th><th></th></tr>
         ${S.supplies.map(su => `<tr><td><b>${esc(su.name)}</b> <span class="muted">(${esc(su.unit)})</span></td><td class="n" style="${su.stock <= 0 ? 'color:var(--bad);font-weight:800' : ''}">${fmtQ(su.stock)}</td><td class="n">${su.cost ? fmt(su.cost) : '—'}</td>
@@ -1050,6 +1050,39 @@ function editSupply(id){
     S.supplies = S.supplies.filter(x => x.id !== id); save(); closeModal(); render();
   };
 }
+// Archivo de insumos: [{name, unit, cost, stock, yields:{"Nombre del producto": rinde}}].
+// Al importar se suman al resto: si ya existe un insumo con ese nombre se actualizan unidad y rinde (no stock ni costo).
+const normName = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+function exportSupplies(){
+  const insumos = S.supplies.map(su => ({name:su.name, unit:su.unit, cost:su.cost || 0, stock:0,
+    yields:Object.fromEntries(Object.entries(su.yields || {}).filter(([pid]) => prod(pid)).map(([pid, y]) => [prod(pid).name, y]))}));
+  download('insumos.json', JSON.stringify({tipo:'buffet-insumos', version:1, insumos}, null, 2), 'application/json');
+  toast('Insumos descargados (sin stock)', 'ok');
+}
+function importSupplies(f){
+  if (!f) return; const r = new FileReader();
+  r.onload = () => {
+    let d; try { d = JSON.parse(r.result); } catch(e){ toast('No es un archivo de insumos válido', 'bad'); return; }
+    if (d.tipo !== 'buffet-insumos' || !Array.isArray(d.insumos)){ toast('No es un archivo de insumos válido', 'bad'); return; }
+    const byName = n => S.products.find(x => normName(x.name) === normName(n)), missing = new Set();
+    let nuevos = 0, actualizados = 0;
+    d.insumos.forEach(i => {
+      if (!i.name) return;
+      const yields = {};
+      Object.entries(i.yields || {}).forEach(([pn, y]) => { const x = byName(pn); if (x && +y > 0) yields[x.id] = +y; else if (!x) missing.add(pn); });
+      const su = S.supplies.find(x => normName(x.name) === normName(i.name));
+      if (su){ su.unit = i.unit || su.unit; su.yields = {...su.yields, ...yields}; actualizados++; }
+      else { S.supplies.push({id:uid(), name:i.name, unit:i.unit || 'unidad', cost:+i.cost || 0, stock:+i.stock || 0, stockInit:+i.stock || 0, yields}); nuevos++; }
+    });
+    save(); render();
+    openModal(`<h3>🧂 Insumos importados</h3><p>${nuevos} nuevo${nuevos === 1 ? '' : 's'}${actualizados ? `, ${actualizados} actualizado${actualizados === 1 ? '' : 's'}` : ''}.</p>
+      ${missing.size ? `<p style="color:var(--warn);font-weight:700">No encontré estos productos, así que no se asignaron: ${[...missing].map(esc).join(', ')}. Revisá que se llamen igual en Productos, o asignalos desde Editar en cada insumo.</p>` : '<p>Todos quedaron asignados a sus productos.</p>'}
+      <p class="help">Cargá el stock de cada insumo con una compra (o desde Editar).</p>
+      <div class="mfoot"><button class="btn primary" data-act="close">Entendido</button></div>`);
+  };
+  r.readAsText(f);
+}
+document.addEventListener('change', e => { if (e.target.id === 'supImport'){ importSupplies(e.target.files[0]); e.target.value = ''; } });
 function writeOffSupply(id){
   const su = supplyOf(id);
   openModal(`<h3>− Baja de ${esc(su.name)}</h3><p class="muted">Stock actual: <b>${fmtQ(su.stock)} ${esc(su.unit)}</b></p>
@@ -1823,6 +1856,7 @@ const ACT = {
   newBuy: () => newBuy(),
   editSupply: b => editSupply(b.dataset.id),
   writeOffSupply: b => writeOffSupply(b.dataset.id),
+  exportSupplies: () => exportSupplies(),
   delBuy: b => delBuy(b.dataset.id),
   payMix: () => payMixed(cartTotal(), view === 'nuevoEncargo' ? orderDraft.name : '', (method, extra) => finalize(method, extra)),
   cancelOrderDraft: () => { exitOrderMode(); view = 'encargos'; render(); },
