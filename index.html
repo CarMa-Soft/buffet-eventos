@@ -931,7 +931,7 @@ function printSale(sale, reprint = false, onDone = () => {}){
 /* ============ Productos ============ */
 function pageProducts(){
   return `<div class="page">
-    <div class="row between" style="margin-bottom:12px"><h2>📦 Productos y stock</h2><div class="row"><button class="btn" data-act="priceSigns">📄 Carteles de precios</button><button class="btn" data-act="editCombo">🍱 Nuevo combo</button><button class="btn primary" data-act="editProduct">+ Nuevo producto</button></div></div>
+    <div class="row between" style="margin-bottom:12px"><h2>📦 Productos y stock</h2><div class="row"><button class="btn" data-act="priceSigns">📄 Carteles de precios</button><button class="btn primary" data-act="editProduct">+ Nuevo producto</button><button class="btn" data-act="editCombo">🍱 Nuevo combo</button></div></div>
     <div class="card"><div class="row between"><h3>🏷️ Rubros</h3><button class="btn sm" data-act="editCat">+ Nuevo rubro</button></div>
       <p class="help">Tocá un rubro para cambiarle el nombre, el ícono o el color. El orden es el de la pantalla de venta.</p>
       <div>${S.cats.map((c, i) => `<span class="catchip" style="--cc:${c.color}"><span data-act="editCat" data-id="${c.id}" style="cursor:pointer">${esc(c.icon)} ${esc(c.label)} <span class="muted" style="font-weight:400">(${S.products.filter(p => p.cat === c.id).length})</span></span>
@@ -1109,17 +1109,21 @@ function recipeEditor(box, rows){
   };
   draw();
 }
-// Editor de combo: filas [producto] [cantidad] [✕]; no se puede incluir otro combo ni el mismo producto
+// Editor de combo: filas [producto (se escribe y sugiere)] [cantidad] [✕]; no se puede incluir otro combo ni el mismo producto
 function comboEditor(box, rows, selfId){
-  const opts = r => '<option value="">Elegí un producto…</option>' + S.products.filter(x => x.id !== selfId && !isCombo(x.id)).map(x => `<option value="${x.id}" ${x.id === r.pid ? 'selected' : ''}>${esc(x.emoji)} ${esc(x.name)}</option>`).join('');
+  const pool = S.products.filter(x => x.id !== selfId && !isCombo(x.id));
+  const match = t => pool.find(x => normName(x.name) === normName(t));
+  rows.forEach(r => { if (r.pid && r.name == null) r.name = prod(r.pid)?.name || ''; });
   const draw = () => {
-    box.innerHTML = rows.map((r, i) => `<div class="billrow" style="grid-template-columns:minmax(0,1fr) 80px 40px;margin-top:6px"><select data-i="${i}" class="csel">${opts(r)}</select>
+    box.innerHTML = `<datalist id="cmbNames">${pool.map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>`
+      + rows.map((r, i) => `<div class="billrow" style="grid-template-columns:minmax(0,1fr) 80px 40px;margin-top:6px"><input type="text" list="cmbNames" data-i="${i}" class="csel" style="text-align:left" value="${esc(r.name || '')}" placeholder="Escribí un producto…" autocomplete="off"> 
         <input type="number" min="1" step="1" data-i="${i}" class="cqty" value="${r.qty || 1}"><button class="btn sm" data-cdel="${i}">✕</button></div>`).join('')
       + '<button class="btn sm" id="cAdd" style="margin-top:8px">+ Agregar producto al combo</button>';
-    box.querySelectorAll('.csel').forEach(e => e.onchange = () => rows[e.dataset.i].pid = e.value);
+    box.querySelectorAll('.csel').forEach(e => e.oninput = () => { const r = rows[e.dataset.i], m = match(e.value); r.name = e.value; r.pid = m ? m.id : ''; e.style.borderColor = e.value.trim() && !m ? 'var(--warn)' : ''; });
+    box.querySelectorAll('.csel').forEach(e => e.onchange = () => { const m = match(e.value); if (m){ e.value = m.name; rows[e.dataset.i].name = m.name; } });
     box.querySelectorAll('.cqty').forEach(e => e.oninput = () => rows[e.dataset.i].qty = Math.max(0, Math.floor(+e.value || 0)));
     box.querySelectorAll('[data-cdel]').forEach(x => x.onclick = () => { rows.splice(+x.dataset.cdel, 1); draw(); });
-    box.querySelector('#cAdd').onclick = () => { rows.push({pid:'', qty:1}); draw(); box.querySelectorAll('.csel')[rows.length - 1]?.focus(); };
+    box.querySelector('#cAdd').onclick = () => { rows.push({pid:'', name:'', qty:1}); draw(); box.querySelectorAll('.csel')[rows.length - 1]?.focus(); };
   };
   draw();
 }
@@ -1336,7 +1340,7 @@ function editCombo(id){
     <div class="mfoot">${id ? '<button class="btn danger" id="cDel">Eliminar</button>' : '<button class="btn" data-act="close">Cancelar</button>'}<button class="btn primary" id="cSave">Guardar</button></div>`, true);
   document.querySelectorAll('#catSeg button').forEach(b => b.onclick = () => { cat = b.dataset.c; document.querySelectorAll('#catSeg button').forEach(x => x.classList.toggle('on', x === b)); });
   const rows = (p.combo || []).filter(c => prod(c.pid)).map(c => ({pid:c.pid, qty:+c.qty}));
-  if (!rows.length) rows.push({pid:'', qty:1}, {pid:'', qty:1});
+  if (!rows.length) rows.push({pid:'', name:'', qty:1}, {pid:'', name:'', qty:1});
   const valid = () => rows.filter(c => c.pid && +c.qty > 0);
   const info = () => {
     const v = valid(), sep = v.reduce((a, c) => a + prod(c.pid).price * c.qty, 0), pr = Math.round(+$('#cPrice').value || 0);
@@ -1346,6 +1350,8 @@ function editCombo(id){
   $('#cRows').addEventListener('input', info); $('#cRows').addEventListener('change', info); $('#cRows').addEventListener('click', () => setTimeout(info)); $('#cPrice').oninput = info; info();
   $('#cSave').onclick = () => {
     const name = $('#cName').value.trim(); if (!name){ toast('Poné un nombre', 'bad'); return; }
+    const unknown = rows.find(c => !c.pid && String(c.name || '').trim());
+    if (unknown){ toast(`No hay ningún producto "${unknown.name.trim()}": elegilo de la lista que aparece al escribir`, 'bad'); return; }
     const combo = valid().map(c => ({pid:c.pid, qty:+c.qty}));
     if (combo.reduce((a, c) => a + c.qty, 0) < 2){ toast('Un combo tiene que incluir al menos 2 productos', 'bad'); return; }
     if (new Set(combo.map(c => c.pid)).size < combo.length){ toast('Hay un producto repetido: dejá una sola fila y subí la cantidad', 'bad'); return; }
