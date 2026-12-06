@@ -58,10 +58,10 @@ main{height:calc(100vh - 60px);overflow:auto}
 .tile:active{transform:scale(.96)}
 .cat .tile{background:color-mix(in srgb, var(--cc,#868e96) 11%, white)}
 .tile .em{font-size:36px;line-height:1}
-.tile .nm{font-weight:700;font-size:15px}
+.tile .nm{font-weight:700;font-size:15px;line-height:1.2;max-width:100%;overflow-wrap:anywhere}
 .tile .pr{font-weight:800;font-size:16px}
 .tile .st{font-size:12px;color:var(--muted)}
-.tile .cb{font-size:12px;font-weight:700;color:var(--ink,#333);line-height:1.25;margin:2px 0}
+.tile .cb{font-size:12px;font-weight:700;color:var(--ink,#333);line-height:1.25;margin:2px 0;max-width:100%;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .line .lc{font-size:13px;font-weight:600;color:var(--ink,#333)}
 .tile .pm{font-size:12px;font-weight:800;color:#fff;background:var(--gift);border-radius:99px;padding:1px 8px;margin:2px 0}
 .tile.low{border-color:var(--warn)} .tile.low .st{color:var(--warn);font-weight:700}
@@ -75,7 +75,8 @@ main{height:calc(100vh - 60px);overflow:auto}
 .lines{flex:1;overflow:auto;padding:8px}
 .line{display:grid;grid-template-columns:1fr auto;gap:4px 8px;padding:10px;border-radius:12px;border:1px solid var(--line);margin-bottom:8px;border-left:5px solid var(--cc,#868e96)}
 .line.cortesia{background:var(--gift-bg)}
-.line .ln{font-weight:700;cursor:pointer}
+.line > div{min-width:0}
+.line .ln{font-weight:700;cursor:pointer;overflow-wrap:anywhere}
 .line .lp{font-size:13px;color:var(--muted);cursor:pointer}
 .line .lsub{font-weight:800;text-align:right}
 .qty{display:flex;align-items:center;gap:6px;justify-content:flex-end}
@@ -1677,6 +1678,8 @@ const evOrdersIn = E => (E.orders || []).filter(o => o.status !== 'cancelado' &&
 const evOrderQty = (E, pid) => evOrdersIn(E).reduce((a, o) => a + o.items.filter(i => i.pid === pid).reduce((b, i) => b + i.qty, 0), 0);
 const evOrderSaleQty = (E, pid) => E.sales.filter(s => s.orderId && !s.voided).reduce((a, s) => a + s.items.filter(i => i.pid === pid).reduce((b, i) => b + i.qty, 0), 0);
 const evIsRec = (E, pid) => (E.products.find(x => x.id === pid)?.recipe || []).length > 0 || (E.supplies || []).some(su => +su.yields?.[pid] > 0);
+// Un combo no tiene stock propio (sale de sus productos): no va en las tablas de stock
+const evIsCombo = (E, pid) => (E.products.find(x => x.id === pid)?.combo || []).length > 0;
 const evInit = (E, p) => evIsRec(E, p.id) ? '—' : p.stockInit;
 const evFinal = (E, p) => evIsRec(E, p.id) ? (E.id ? '—' : stockOf(prod(p.id) || p)) : p.stock;
 // Movimiento de cada insumo en el evento: inicial, compras, ajustes, consumo (ventas, encargos, bajas de productos), bajas, final
@@ -1807,7 +1810,7 @@ function pageClose(){
         ${live && S.config.showKeyword ? `<p>Palabra del evento: <span class="kw" style="font-size:18px">${esc(E.keyword)}</span></p>` : ''}</div>
       <div class="card"><h3>Movimiento de stock</h3>
         ${(() => { const hb = evBajas(E).length, ho = evOrdersIn(E).length; return `<table><tr><th>Producto</th><th class="n">Inicial</th><th class="n">Repos.</th><th class="n">Salidas</th>${ho ? '<th class="n">Encargos</th>' : ''}${hb ? '<th class="n">Bajas</th>' : ''}<th class="n">Final</th></tr>
-        ${x.rows.filter(r => evProd(E, r.id)).map(r => { const p = evProd(E, r.id); return `<tr><td>${esc(r.emoji)} ${esc(r.name)}</td><td class="n">${evInit(E, p)}</td><td class="n">${evIsRec(E, p.id) ? '—' : evRestock(E, p.id) || ''}</td><td class="n">${r.paid + r.cort - evOrderSaleQty(E, p.id)}</td>${ho ? `<td class="n">${evOrderQty(E, p.id) || ''}</td>` : ''}${hb ? `<td class="n" style="color:var(--bad)">${evBajaQty(E, p.id) || ''}</td>` : ''}<td class="n" style="${p.stock <= p.low && !evIsRec(E, p.id) ? 'color:var(--warn);font-weight:800' : ''}">${evFinal(E, p)}</td></tr>`; }).join('')}</table>`; })()}
+        ${x.rows.filter(r => evProd(E, r.id) && !evIsCombo(E, r.id)).map(r => { const p = evProd(E, r.id); return `<tr><td>${esc(r.emoji)} ${esc(r.name)}</td><td class="n">${evInit(E, p)}</td><td class="n">${evIsRec(E, p.id) ? '—' : evRestock(E, p.id) || ''}</td><td class="n">${r.paid + r.cort - evOrderSaleQty(E, p.id)}</td>${ho ? `<td class="n">${evOrderQty(E, p.id) || ''}</td>` : ''}${hb ? `<td class="n" style="color:var(--bad)">${evBajaQty(E, p.id) || ''}</td>` : ''}<td class="n" style="${p.stock <= p.low && !evIsRec(E, p.id) ? 'color:var(--warn);font-weight:800' : ''}">${evFinal(E, p)}</td></tr>`; }).join('')}</table>`; })()}
         ${(E.supplies || []).length ? `<h4 style="margin:14px 0 4px">🧂 Insumos</h4><table><tr><th>Insumo</th><th class="n">Inicial</th><th class="n">Compras</th><th class="n">Consumo</th><th class="n">Bajas/ajustes</th><th class="n">Final</th></tr>${evSupplyMoves(E).map(m => `<tr><td>${esc(m.su.name)} <span class="muted">(${esc(suUnit(m.su))})</span></td><td class="n">${fmtQ(m.init)}</td><td class="n">${m.compras ? fmtQ(m.compras) : ''}</td><td class="n">${m.consumo ? fmtQ(m.consumo) : ''}</td><td class="n">${m.bajas || m.ajustes ? fmtQ(m.ajustes - m.bajas) : ''}</td><td class="n" style="${m.fin <= 0 ? 'color:var(--bad);font-weight:800' : ''}">${fmtQ(m.fin)}</td></tr>`).join('')}</table>` : ''}
         ${evBajas(E).length ? `<h4 style="margin:14px 0 4px">Detalle de bajas</h4><table>${evBajas(E).map(b => `<tr><td>${hm(b.ts)}</td><td>${esc(prodName(E, b.pid))}</td><td>${esc(b.reason)}</td><td class="n"><b>${-b.qty}</b></td></tr>`).join('')}</table>` : ''}</div>
     </div>
@@ -1892,7 +1895,7 @@ function closeTicketHTML(E = curEvent()){
     ${shifts.length > 1 || shifts.some(s => s.cashier) ? `<div class="h">TURNOS</div><table>${shifts.map(sh => { const t = summary(inRange(E, sh.start, sh.end));
       return `<tr><td>${sh.n}. ${esc(sh.cashier || '—')} ${hm(sh.start)}-${sh.end ? hm(sh.end) : 'sigue'}</td><td class="n">${fmt(t.total)}</td></tr>`; }).join('')}</table>` : ''}
     ${evBajas(E).length ? `<div class="h">BAJAS DE STOCK</div><table>${evBajas(E).map(b => `<tr><td>${-b.qty}× ${esc(prodName(E, b.pid))} <small>(${esc(b.reason)})</small></td><td class="n">${hm(b.ts)}</td></tr>`).join('')}</table>` : ''}
-    <div class="keep"><div class="h">STOCK FINAL</div><table>${E.products.filter(p => p.active).map(p => `<tr><td>${esc(p.name)}</td><td class="n">${evFinal(E, p)}</td></tr>`).join('')}${(E.supplies || []).map(su => `<tr><td>🧂 ${esc(su.name)}</td><td class="n">${su.base ? fmtAmt(su.stock, su.base) : fmtQ(su.stock)}</td></tr>`).join('')}</table>
+    <div class="keep"><div class="h">STOCK FINAL</div><table>${E.products.filter(p => p.active && !evIsCombo(E, p.id)).map(p => `<tr><td>${esc(p.name)}</td><td class="n">${evFinal(E, p)}</td></tr>`).join('')}${(E.supplies || []).map(su => `<tr><td>🧂 ${esc(su.name)}</td><td class="n">${su.base ? fmtAmt(su.stock, su.base) : fmtQ(su.stock)}</td></tr>`).join('')}</table>
     <div class="meta" style="margin-top:11mm">Firma: ______________________</div></div>${cutHTML()}</div>`;
 }
 function shiftTicketHTML(E, sh){
@@ -1970,7 +1973,7 @@ function closeReport(E = curEvent()){
       ${shifts.length > 1 || shifts.some(sh => sh.cashier) ? `<section><h2>Turnos</h2><table><tr><th>Turno</th><th>Horario</th><th class="n">Efectivo</th><th class="n">Transf.</th><th class="n">Total</th></tr>
         ${shifts.map(sh => { const t = summary(inRange(E, sh.start, sh.end)); return `<tr><td>${sh.n}. ${esc(sh.cashier || '—')}</td><td>${hm(sh.start)}–${sh.end ? hm(sh.end) : 'sigue'}</td><td class="n">${fmt(t.cash)}</td><td class="n">${fmt(t.qr)}</td><td class="n"><b>${fmt(t.total)}</b></td></tr>`; }).join('')}</table></section>` : '<div></div>'}</div>
     <section class="long"><h2>Movimiento de stock</h2><table><thead><tr><th>Producto</th><th class="n">Inicial</th><th class="n">Repos./ajustes</th><th class="n">Vendidas</th><th class="n">Cortesía</th><th class="n">Encargos</th><th class="n">Bajas</th><th class="n">Final</th></tr></thead>
-      ${x.rows.filter(r => evProd(E, r.id)).map(r => { const pr = evProd(E, r.id); return tr([esc(r.name), evInit(E, pr), evIsRec(E, pr.id) ? '—' : evRestock(E, pr.id) || '', r.paid - E.sales.filter(s => s.orderId && !s.voided).reduce((a, s) => a + s.items.filter(i => i.pid === pr.id && !i.courtesy).reduce((b, i) => b + i.qty, 0), 0), r.cort || '', evOrderQty(E, pr.id) || '', evBajaQty(E, pr.id) || '', evFinal(E, pr)]); }).join('')}</table></section>
+      ${x.rows.filter(r => evProd(E, r.id) && !evIsCombo(E, r.id)).map(r => { const pr = evProd(E, r.id); return tr([esc(r.name), evInit(E, pr), evIsRec(E, pr.id) ? '—' : evRestock(E, pr.id) || '', r.paid - E.sales.filter(s => s.orderId && !s.voided).reduce((a, s) => a + s.items.filter(i => i.pid === pr.id && !i.courtesy).reduce((b, i) => b + i.qty, 0), 0), r.cort || '', evOrderQty(E, pr.id) || '', evBajaQty(E, pr.id) || '', evFinal(E, pr)]); }).join('')}</table></section>
     ${(E.supplies || []).length ? `<section class="long"><h2>Movimiento de insumos</h2><table><thead><tr><th>Insumo</th><th class="n">Inicial</th><th class="n">Compras</th><th class="n">Consumo</th><th class="n">Bajas/ajustes</th><th class="n">Final</th></tr></thead>${evSupplyMoves(E).map(m => tr([`${esc(m.su.name)} (${esc(suUnit(m.su))})`, fmtQ(m.init), m.compras ? fmtQ(m.compras) : '', m.consumo ? fmtQ(m.consumo) : '', m.bajas || m.ajustes ? fmtQ(m.ajustes - m.bajas) : '', fmtQ(m.fin)])).join('')}</table></section>` : ''}
     ${evBajas(E).length ? `<section class="long"><h2>Detalle de bajas</h2><table><thead><tr><th>Hora</th><th>Producto</th><th>Motivo</th><th>Cajero</th><th class="n">Unidades</th></tr></thead>
       ${evBajas(E).map(b => `<tr><td>${hm(b.ts)}</td><td>${esc(prodName(E, b.pid))}</td><td>${esc(b.reason)}</td><td>${esc(b.cashier || '—')}</td><td class="n"><b>${-b.qty}</b></td></tr>`).join('')}</table></section>` : ''}
@@ -1988,7 +1991,7 @@ function exportCSV(E = curEvent()){
   const x = summary(E), q = v => `"${String(v).replace(/"/g, '""')}"`, L = [], e = expectedAt(E);
   L.push(['Cierre', E.org, E.eventName, dt(E.start), dt(E.end || Date.now())].map(q).join(';'), '');
   L.push(['Categoría', 'Producto', 'Vendidas', 'Cortesía', 'Descuentos', 'Importe', 'Stock inicial', 'Repos/ajustes', 'Encargos', 'Bajas', 'Stock final'].map(q).join(';'));
-  x.rows.forEach(r => { const p = evProd(E, r.id); L.push([catOf(r.cat).label, r.name, r.paid, r.cort, Math.round(r.disc), Math.round(r.amount), p ? evInit(E, p) : '', p ? (evIsRec(E, p.id) ? '' : evRestock(E, p.id)) : '', evOrderQty(E, r.id), evBajaQty(E, r.id), p ? evFinal(E, p) : ''].map(q).join(';')); });
+  x.rows.filter(r => !evIsCombo(E, r.id)).forEach(r => { const p = evProd(E, r.id); L.push([catOf(r.cat).label, r.name, r.paid, r.cort, Math.round(r.disc), Math.round(r.amount), p ? evInit(E, p) : '', p ? (evIsRec(E, p.id) ? '' : evRestock(E, p.id)) : '', evOrderQty(E, r.id), evBajaQty(E, r.id), p ? evFinal(E, p) : ''].map(q).join(';')); });
   if ((E.supplies || []).length){
     L.push('', ['Insumo', 'Unidad', 'Inicial', 'Compras', 'Consumo', 'Bajas', 'Ajustes', 'Final', 'Costo unidad'].map(q).join(';'));
     evSupplyMoves(E).forEach(m => L.push([m.su.name, suUnit(m.su), fmtQ(m.init), fmtQ(m.compras), fmtQ(m.consumo), fmtQ(m.bajas), fmtQ(m.ajustes), fmtQ(m.fin), m.su.cost || ''].map(q).join(';')));

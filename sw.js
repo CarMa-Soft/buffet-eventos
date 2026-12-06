@@ -1,6 +1,6 @@
 // Guarda la app en el celular para que abra sin conexión.
 // Primero intenta la red (así toma las versiones nuevas) y si no hay conexión usa la copia guardada.
-const CACHE = 'buffet-1796517401196';
+const CACHE = 'buffet-1796570379201';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
