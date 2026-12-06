@@ -1415,12 +1415,14 @@ function placa(){
 }
 function placaPreview(cv){
   const file = () => new Promise(r => cv.toBlob(b => r(new File([b], 'placa-menu.png', {type:'image/png'})), 'image/png'));
-  let canShare = false; try { canShare = !!navigator.canShare && navigator.canShare({files:[new File([''], 'x.png', {type:'image/png'})]}); } catch(e){}
+  // Compartir solo en celulares/tablets: en la compu abre el menú de Windows y confunde
+  let canShare = false; try { canShare = matchMedia('(pointer:coarse)').matches && !!navigator.canShare && navigator.canShare({files:[new File([''], 'x.png', {type:'image/png'})]}); } catch(e){}
   openModal(`<h3>🖼️ Placa del menú</h3><div id="plImg"></div>
     <div class="mfoot"><button class="btn" id="plBack">← Cambiar</button>${canShare ? '<button class="btn" id="plShare">📤 Compartir</button>' : ''}<button class="btn primary" id="plDown">⬇️ Descargar imagen</button></div>`, true);
-  cv.style.cssText = 'width:100%;height:auto;border-radius:12px;display:block'; $('#plImg').appendChild(cv);
+  cv.style.cssText = 'width:min(100%, 58vh);height:auto;border-radius:12px;display:block;margin:0 auto'; $('#plImg').appendChild(cv);
   $('#plBack').onclick = placa;
-  $('#plDown').onclick = async () => { const f = await file(), a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 800); toast('Se guardó placa-menu.png en Descargas', 'ok'); };
+  // la descarga se hace en el mismo clic (sin esperas), así el navegador no la bloquea
+  $('#plDown').onclick = () => { const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = 'placa-menu.png'; document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 800); toast('Se guardó placa-menu.png en Descargas', 'ok'); };
   if (canShare) $('#plShare').onclick = async () => { try { await navigator.share({files:[await file()]}); } catch(e){} };
 }
 function drawPlaca(cfg, sections){
@@ -1474,10 +1476,12 @@ function drawPlaca(cfg, sections){
     const pad = 22 * k, inner = colW - pad * 2; let h = 40 * k;
     const rows = s.items.map(it => {
       c.font = `800 ${30 * k}px ${SANS}`; const pw = c.measureText(fmt(it.price)).width;
-      c.font = `bold ${30 * k}px ${SANS}`; const nl = wrap(it.name, inner - pw - 26 * k).slice(0, 2);
+      const nmW = inner - pw - 26 * k; let nf = 30 * k, nl;
+      for (;;){ c.font = `bold ${nf}px ${SANS}`; nl = wrap(it.name, nmW); const fits = nl.every(l => c.measureText(l).width <= nmW); if (nf <= 16 * k || (fits && (nl.length === 1 || (nf <= 25 * k && nl.length <= 2)))) break; nf -= k; }
+      nl = nl.slice(0, 2); const lh = nf * 1.14;
       c.font = `${19 * k}px ${SANS}`; const dl = it.desc ? wrap(it.desc, inner - (nl.length > 1 ? 0 : 0)).slice(0, 2) : [];
-      const rh = nl.length * 34 * k + dl.length * 22 * k + (it.promo ? 46 * k : 0) + 14 * k;
-      return {it, nl, dl, pw, rh};
+      const rh = nl.length * lh + Math.max(0, 34 * k - lh) + dl.length * 22 * k + (it.promo ? 46 * k : 0) + 14 * k;
+      return {it, nl, dl, pw, rh, nf, lh};
     });
     rows.forEach(r => h += r.rh); h += 10 * k;
     if (draw){
@@ -1490,13 +1494,13 @@ function drawPlaca(cfg, sections){
       rays(x + 14 * k, y + 33 * k, 26 * k, DARK);
       let yy = y + 33 * k + 40 * k;
       rows.forEach((r, i) => {
-        c.fillStyle = DARK; c.font = `bold ${30 * k}px ${SANS}`;
-        r.nl.forEach((l, j) => c.fillText(l, x + pad, yy + 28 * k + j * 34 * k));
-        const lastW = c.measureText(r.nl[r.nl.length - 1]).width, by = yy + 28 * k + (r.nl.length - 1) * 34 * k;
+        c.fillStyle = DARK; c.font = `bold ${r.nf}px ${SANS}`;
+        r.nl.forEach((l, j) => c.fillText(l, x + pad, yy + 28 * k + j * r.lh));
+        const lastW = c.measureText(r.nl[r.nl.length - 1]).width, by = yy + 28 * k + (r.nl.length - 1) * r.lh;
         c.font = `800 ${30 * k}px ${SANS}`; c.fillText(fmt(r.it.price), x + colW - pad - r.pw, by);
         const d0 = x + pad + lastW + 10 * k, d1 = x + colW - pad - r.pw - 10 * k;
         if (d1 - d0 > 12){ c.save(); c.setLineDash([2, 6 * k]); c.strokeStyle = 'rgba(61,35,20,0.6)'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(d0, by - 3); c.lineTo(d1, by - 3); c.stroke(); c.restore(); }
-        yy += r.nl.length * 34 * k;
+        yy += r.nl.length * r.lh + Math.max(0, 34 * k - r.lh);
         c.fillStyle = INK; c.font = `${19 * k}px ${SANS}`; r.dl.forEach(l => { c.fillText(l, x + pad, yy + 16 * k); yy += 22 * k; });
         if (r.it.promo){
           rr(x + pad + 20 * k, yy + 6 * k, inner - 20 * k, 36 * k, 18 * k); c.fillStyle = TAN; c.fill();
@@ -1513,9 +1517,9 @@ function drawPlaca(cfg, sections){
   // los recuadros muy largos se parten en dos para que las columnas queden parejas
   let parts = sections.map(s => ({...s}));
   const total = parts.reduce((a, s) => a + sec(s, 1, 0, 0, false), 0);
-  parts = parts.flatMap(s => { const hh = sec(s, 1, 0, 0, false); if (hh > total * 0.6 && s.items.length > 3){ const m = Math.ceil(s.items.length / 2); return [{title:s.title, items:s.items.slice(0, m)}, {title:s.title, items:s.items.slice(m)}]; } return [s]; });
+  parts = parts.flatMap(s => { const hh = sec(s, 1, 0, 0, false); if (hh > total * 0.6 && s.items.length > 4){ const m = Math.ceil(s.items.length / 2); return [{title:s.title, items:s.items.slice(0, m)}, {title:s.title, items:s.items.slice(m)}]; } return [s]; });
   const place = k => { const cols = [[], []], hs = [0, 0]; parts.forEach(s => { const i = hs[0] <= hs[1] ? 0 : 1, hh = sec(s, k, 0, 0, false); cols[i].push({s, y:hs[i], hh}); hs[i] += hh + 26 * k; }); return {cols, hs:hs.map(v => Math.max(0, v - 26 * k))}; };
-  let k = 1.75, lay = place(k);
+  let k = 1.45, lay = place(k);
   while (k > 0.45 && Math.max(...lay.hs) > BOT - TOP){ k -= 0.03; lay = place(k); }
   lay.cols.forEach((col, i) => {
     const x = L + i * (colW + GAP);
