@@ -231,6 +231,7 @@ label.check input{width:22px;height:22px}
 .tk .it .n{font-size:13pt;text-transform:uppercase;overflow-wrap:break-word;max-width:100%}
 .tk .it .p{font-size:9pt;font-weight:400}
 .tk .gift{font-size:12pt;font-weight:900;margin:1mm 0}
+.tk .md{font-size:12pt;font-weight:900;text-transform:uppercase;border:1.5px solid #000;padding:0 1.5mm;margin-top:1mm}
 .tk .sep{border-top:1.5px dashed #000;margin:2.5mm 0 2mm;position:relative;height:0}
 .tk .sep span{position:absolute;left:0;top:-2.3mm;background:#fff;font-size:9pt;line-height:1;padding-right:1mm}
 .tk .kw{font-size:16pt;font-weight:900;border:2px solid #000;display:inline-block;padding:0 3mm;margin:2mm 0;letter-spacing:.1em;border-radius:0}
@@ -433,7 +434,7 @@ const reachText = (sid, amount) => usersOf(sid).map(u => `${fmtQ(Math.floor(amou
 function buildItems(lines){
   return lines.flatMap(l => {
     const p = prod(l.pid), lineTot = lineTotal(l);
-    if (!isCombo(p.id)) return [{pid:p.id, name:p.name, emoji:p.emoji, cat:p.cat, qty:l.qty, unit:lineTot / l.qty, list:p.price, cost:costOf(p), use:useFor(p.id, l.qty), courtesy:l.courtesy, reason:l.reason, promo:promoApplies(l)}];
+    if (!isCombo(p.id)) return [{pid:p.id, name:p.name, emoji:p.emoji, cat:p.cat, qty:l.qty, unit:lineTot / l.qty, list:p.price, cost:lineCost(l), use:lineUse(l, l.qty), courtesy:l.courtesy, reason:l.reason, promo:promoApplies(l), ...(hasMods(l) ? {mods:modsText(l)} : {})}];
     const comps = comboOf(p.id), listTot = comps.reduce((a, c) => a + prod(c.pid).price * c.qty, 0), qTot = comps.reduce((a, c) => a + c.qty, 0);
     return comps.map((c, k) => { const x = prod(c.pid), q = c.qty * l.qty, share = listTot ? lineTot * x.price * c.qty / listTot : lineTot * c.qty / qTot;
       return {pid:x.id, name:x.name, emoji:x.emoji, cat:x.cat, qty:q, unit:share / q, list:x.price, cost:costOf(x), use:useFor(x.id, q), courtesy:l.courtesy, reason:l.reason, combo:p.name, comboHead:k === 0, comboQty:l.qty}; });
@@ -442,13 +443,26 @@ function buildItems(lines){
 function stockProblem(lines){
   lines = expandCombos(lines);
   const need = {}, needP = {}, missing = [];
-  lines.forEach(l => { if (hasRecipe(l.pid)) recipeOf(l.pid).forEach(r => need[r.su.id] = (need[r.su.id] || 0) + r.per * l.qty); else needP[l.pid] = (needP[l.pid] || 0) + l.qty; });
+  lines.forEach(l => { if (hasRecipe(l.pid)) usePer(l).forEach(u => need[u.sid] = (need[u.sid] || 0) + u.qty * l.qty); else needP[l.pid] = (needP[l.pid] || 0) + l.qty; });
   for (const [pid, q] of Object.entries(needP)){ const x = prod(pid); if (x && q > x.stock) missing.push(x.stock <= 0 ? `${x.name} (sin stock)` : `${x.name} (quedan ${x.stock})`); }
   for (const [sid, q] of Object.entries(need)){ const su = supplyOf(sid); if (q > su.stock + 1e-6) missing.push(`${su.name} (queda ${fmtAmt(Math.max(0, su.stock), su.base)})`); }
   return missing.length ? `No alcanza: falta${missing.length > 1 ? 'n' : ''} ${missing.join(', ')}` : null;
 }
 // Qué insumos usa una cantidad de un producto (se guarda en la venta, por si después cambia la receta)
 const useFor = (pid, qty) => hasRecipe(pid) ? recipeOf(pid).map(r => ({sid:r.su.id, qty:r.per * qty})) : null;
+// Cambios de ingredientes en una línea del pedido (ej. "sin mayonesa", "extra queso"):
+// l.mods = {rm:[sid], add:[{sid, qty}]}, cantidades por unidad en la unidad base del insumo.
+const hasMods = l => !!(l.mods && ((l.mods.rm || []).length || (l.mods.add || []).length));
+const usePer = l => {
+  if (!hasRecipe(l.pid)) return null;
+  const m = l.mods || {}, out = recipeOf(l.pid).filter(r => !(m.rm || []).includes(r.su.id)).map(r => ({sid:r.su.id, qty:r.per}));
+  (m.add || []).forEach(a => { if (!supplyOf(a.sid) || !(+a.qty > 0)) return; const o = out.find(x => x.sid === a.sid); if (o) o.qty += +a.qty; else out.push({sid:a.sid, qty:+a.qty}); });
+  return out;
+};
+const lineUse = (l, qty) => usePer(l)?.map(u => ({sid:u.sid, qty:u.qty * qty})) ?? null;
+const lineCost = l => hasRecipe(l.pid) ? usePer(l).reduce((a, u) => a + (+supplyOf(u.sid)?.cost || 0) * u.qty, 0) : costOf(prod(l.pid));
+const modsText = l => !hasMods(l) ? '' : [...(l.mods.rm || []).map(sid => 'sin ' + (supplyOf(sid)?.name || '?')), ...(l.mods.add || []).filter(a => supplyOf(a.sid)).map(a => 'extra ' + supplyOf(a.sid).name + (supplyOf(a.sid).base === 'u' && +a.qty === 1 ? '' : ' ' + fmtAmt(+a.qty, supplyOf(a.sid).base)))].join(', ');
+const itemLabel = i => i.name + (i.mods ? ' (' + i.mods + ')' : '');
 function consumeItem(i){ if (i.use) i.use.forEach(u => { const su = supplyOf(u.sid); if (su) su.stock -= u.qty; }); else { const x = prod(i.pid); if (x) x.stock -= i.qty; } }
 function restoreItem(i){ if (i.use) i.use.forEach(u => { const su = supplyOf(u.sid); if (su) su.stock += u.qty; }); else { const x = prod(i.pid); if (x) x.stock += i.qty; } }
 // Pasa insumos del formato anterior ("1 frasco alcanza para N productos") al actual (receta en el producto, en g/ml/u).
@@ -536,7 +550,7 @@ function cartHTML(){
   <div class="lines">${sorted.map(l => { const p = prod(l.pid); const disc = !l.courtesy && l.unit < p.price;
     return `<div class="line ${l.courtesy ? 'cortesia' : ''}" style="--cc:${catOf(p.cat).color}">
       <div data-act="editLine" data-key="${l.key}"><div class="ln">${esc(p.emoji)} ${esc(p.name)} ${l.courtesy ? '<span class="tag gift">CORTESÍA</span>' : ''}${disc ? '<span class="tag disc">PRECIO ESP.</span>' : ''}${promoApplies(l) ? `<span class="tag promo">PROMO ${promoText(p)}</span>` : ''}</div>
-        ${isCombo(p.id) ? `<div class="lc">🍱 ${comboText(p.id)}</div>` : ''}<div class="lp">${l.courtesy ? esc(l.reason || 'Sin cargo') : fmt(l.unit) + ' c/u'} · ✏️ editar</div></div>
+        ${isCombo(p.id) ? `<div class="lc">🍱 ${comboText(p.id)}</div>` : ''}${hasMods(l) ? `<div class="lc">✏️ ${esc(modsText(l))}</div>` : ''}<div class="lp">${l.courtesy ? esc(l.reason || 'Sin cargo') : fmt(l.unit) + ' c/u'} · ✏️ editar</div></div>
       <div class="qty"><button data-act="dec" data-key="${l.key}">−</button><span>${l.qty}</span><button data-act="inc" data-key="${l.key}">+</button></div>
       <div></div><div class="lsub">${l.courtesy ? '$ 0' : fmt(lineTotal(l))}</div></div>`; }).join('') || '<div class="empty">Tocá los productos para agregarlos</div>'}</div>
   <div class="cart-f">
@@ -560,7 +574,7 @@ function renderSell(){
 function addToCart(pid){
   const p = prod(pid); if (!p) return;
   { const why = stockProblem([...cart, {pid, qty:1}]); if (S.config.blockNoStock && why){ toast(why, 'bad'); return; } }
-  const l = cart.find(l => l.pid === pid && !l.courtesy && l.unit === p.price);
+  const l = cart.find(l => l.pid === pid && !l.courtesy && l.unit === p.price && !hasMods(l));
   if (l) l.qty++; else cart.push({key:uid(), pid, qty:1, unit:p.price, courtesy:false, reason:''});
   renderSell(); renderHeader();
 }
@@ -581,18 +595,56 @@ function openLineEdit(key){
       <div class="chips">${['Jugadoras','Staff','Organización','Árbitros','Prensa'].map(r => `<button class="chip" data-r="${r}">${r}</button>`).join('')}</div></div>
     <div id="priceBox" style="${l.courtesy ? 'display:none' : ''}"><label>Precio unitario <span class="muted">(lista ${fmt(p.price)})</span></label>
       <input type="number" id="lprice" min="0" value="${l.unit}"></div>
+    ${hasRecipe(p.id) ? `<div style="background:#f1f3f5;border-radius:12px;padding:4px 12px 12px;margin-top:12px"><label>🧂 Ingredientes <span class="muted" style="font-weight:400">(destildá lo que no lleva o agregá extras)</span></label>
+      <div id="lIng"></div><div id="lExtra"></div><button class="btn sm" id="lAddX" style="margin-top:8px">+ Agregar extra</button>
+      <p class="help" id="lCost" style="margin-top:8px"></p><div id="lSplit"></div></div>` : ''}
     <div class="mfoot"><button class="btn danger" id="ldel">Quitar</button><button class="btn primary" id="lok">Listo</button></div>`);
   const q = $('#lqty');
-  $('#lqm').onclick = () => q.value = Math.max(1, +q.value - 1);
-  $('#lqp').onclick = () => q.value = +q.value + 1;
+  // copia de los cambios para editar sin tocar la línea hasta confirmar
+  const mods = {rm:[...(l.mods?.rm || [])], add:(l.mods?.add || []).map(a => ({...a}))}, origMods = JSON.stringify(l.mods || {rm:[], add:[]});
+  const draft = () => ({...l, mods});
+  const modsChanged = () => JSON.stringify(mods) !== origMods;
+  const drawIng = () => {
+    if (!hasRecipe(p.id)) return;
+    $('#lIng').innerHTML = recipeOf(p.id).map(r => `<label class="check" style="margin:4px 0"><input type="checkbox" class="lIngOn" data-sid="${r.su.id}" ${mods.rm.includes(r.su.id) ? '' : 'checked'}> ${esc(r.su.name)} <span class="muted" style="font-weight:400">${fmtAmt(r.per, r.su.base)}</span></label>`).join('');
+    const sups = S.supplies.filter(su => su.name);
+    $('#lExtra').innerHTML = mods.add.map((a, i) => `<div class="billrow" style="grid-template-columns:minmax(0,1fr) 90px 34px 40px;margin-top:6px;align-items:center">
+      <select class="lxSel" data-i="${i}"><option value="">Elegí un insumo…</option>${sups.map(su => `<option value="${su.id}" ${su.id === a.sid ? 'selected' : ''}>${esc(su.name)}</option>`).join('')}</select>
+      <input type="number" class="lxQty" data-i="${i}" min="0" step="any" value="${a.qty || ''}"><span class="muted">${a.sid ? suUnit(supplyOf(a.sid)) : ''}</span><button class="btn sm" data-lxdel="${i}">✕</button></div>`).join('');
+    document.querySelectorAll('.lIngOn').forEach(c => c.onchange = () => { mods.rm = mods.rm.filter(x => x !== c.dataset.sid); if (!c.checked) mods.rm.push(c.dataset.sid); upd(); });
+    document.querySelectorAll('.lxSel').forEach(e => e.onchange = () => { const a = mods.add[e.dataset.i]; a.sid = e.value; const per = recipeOf(p.id).find(r => r.su.id === a.sid)?.per || S.products.map(x => (x.recipe || []).find(r => r.sid === a.sid)?.qty).find(v => +v > 0); a.qty = +per || 1; drawIng(); upd(); });
+    document.querySelectorAll('.lxQty').forEach(e => e.oninput = () => { mods.add[e.dataset.i].qty = Math.max(0, +e.value || 0); upd(); });
+    document.querySelectorAll('[data-lxdel]').forEach(b => b.onclick = () => { mods.add.splice(+b.dataset.lxdel, 1); drawIng(); upd(); });
+  };
+  const upd = () => {
+    if (!hasRecipe(p.id)) return;
+    const base = lineCost({pid:p.id}), now = lineCost(draft()), diff = now - base, qty = Math.max(1, Math.floor(+q.value || 1));
+    $('#lCost').innerHTML = `Costo de cada una: <b>${fmt(now)}</b>${Math.round(diff) ? ` (la normal cuesta ${fmt(base)}: <b>${diff > 0 ? '+' : '−'}${fmt(Math.abs(diff))}</b>)` : ''}<br>Precio cargado: <b>${fmt(+$('#lprice').value || 0)}</b>${now > 0 ? ` · ganancia por unidad: <b>${fmt((+$('#lprice').value || 0) - now)}</b>` : ''}
+      ${Math.round(diff) ? ` <button class="btn sm" id="lAdj" style="margin-left:6px">Ajustar precio a ${fmt(Math.max(0, Math.round((p.price + diff) / 50) * 50))}</button>` : ''}`;
+    if ($('#lAdj')) $('#lAdj').onclick = () => { $('#lprice').value = Math.max(0, Math.round((p.price + diff) / 50) * 50); upd(); };
+    $('#lSplit').innerHTML = qty > 1 && modsChanged() ? `<label>¿A cuántas de las ${qty} se aplican estos cambios?</label><input type="number" id="lN" min="1" max="${qty}" value="${Math.min(+($('#lN')?.value) || qty, qty)}" style="max-width:120px"><p class="help">Las demás quedan como estaban, en otra línea.</p>` : '';
+  };
+  if (hasRecipe(p.id)){
+    drawIng(); upd();
+    $('#lAddX').onclick = () => { mods.add.push({sid:'', qty:0}); drawIng(); upd(); };
+    $('#lprice').addEventListener('input', upd); q.addEventListener('input', upd);
+  }
+  $('#lqm').onclick = () => { q.value = Math.max(1, +q.value - 1); upd(); };
+  $('#lqp').onclick = () => { q.value = +q.value + 1; upd(); };
   $('#lcort').onchange = e => { $('#reasonBox').style.display = e.target.checked ? '' : 'none'; $('#priceBox').style.display = e.target.checked ? 'none' : ''; };
   document.querySelectorAll('.chip[data-r]').forEach(c => c.onclick = () => $('#lreason').value = c.dataset.r);
   $('#ldel').onclick = () => { cart = cart.filter(x => x !== l); closeModal(); renderSell(); };
   $('#lok').onclick = () => {
     const qty = Math.max(1, Math.floor(+q.value || 1)), courtesy = $('#lcort').checked, reason = $('#lreason').value.trim();
     const unit = courtesy ? 0 : Math.max(0, Math.round(+$('#lprice').value || 0));
-    if (S.config.blockNoStock){ const why = stockProblem(cart.map(x => x === l ? {pid:x.pid, qty} : x)); if (why){ toast(why, 'bad'); return; } }
-    const apply = () => { Object.assign(l, {qty, courtesy, reason, unit: courtesy ? p.price : unit}); if (!courtesy && unit === 0) l.courtesy = true; closeModal(); renderSell(); };
+    mods.add = mods.add.filter(a => a.sid && +a.qty > 0);
+    const newMods = mods.rm.length || mods.add.length ? {rm:mods.rm, add:mods.add} : null;
+    const n = hasRecipe(p.id) && qty > 1 && modsChanged() ? Math.min(qty, Math.max(1, Math.floor(+$('#lN')?.value || qty))) : qty;
+    const rest = qty - n; // unidades que quedan como estaban
+    const restLine = rest > 0 ? {...l, key:uid(), qty:rest} : null;
+    const tryLines = cart.flatMap(x => x === l ? [{...l, qty:n, mods:newMods}, ...(restLine ? [restLine] : [])] : [x]);
+    if (S.config.blockNoStock){ const why = stockProblem(tryLines); if (why){ toast(why, 'bad'); return; } }
+    const apply = () => { Object.assign(l, {qty:n, courtesy, reason, unit: courtesy ? p.price : unit, mods:newMods}); if (!newMods) delete l.mods; if (!courtesy && unit === 0) l.courtesy = true; if (restLine) cart.splice(cart.indexOf(l) + 1, 0, restLine); closeModal(); renderSell(); };
     const special = courtesy || unit !== p.price, changed = l.courtesy !== courtesy || (!courtesy && l.unit !== unit);
     if (special && changed && S.config.pinCourtesy) { closeModal(); requirePin(apply, 'Cortesía / precio especial'); }
     else apply();
@@ -701,7 +753,7 @@ const ORDER_STATES = {pendiente:'Pendiente', preparacion:'En preparación', list
 const activeOrders = () => (S.orders || []).filter(o => !['entregado', 'cancelado'].includes(o.status));
 const orderNum = o => 'E-' + String(o.n).padStart(3, '0');
 const orderSale = o => o.saleId ? S.sales.find(x => x.id === o.saleId) : null;
-const orderItemsText = o => o.items.map(i => `${i.qty}× ${i.name}`).join(', ');
+const orderItemsText = o => o.items.map(i => `${i.qty}× ${itemLabel(i)}`).join(', ');
 // Contactos del celular (Android con Chrome). En iPhone Safari todavía no lo trae activado:
 // ahí ayudan los campos con autocompletar (el teclado ofrece completar con un contacto).
 const canPickContact = () => 'contacts' in navigator && 'select' in navigator.contacts;
@@ -761,7 +813,7 @@ function waNumber(phone){
 }
 function sendWhatsApp(o, kind){
   if (!o.phone){ toast('Este encargo no tiene teléfono', 'bad'); return; }
-  const s = orderSale(o), org = S.config.org, lines = o.items.map(i => `• ${i.qty} ${i.name}`).join('\n');
+  const s = orderSale(o), org = S.config.org, lines = o.items.map(i => `• ${i.qty} ${itemLabel(i)}`).join('\n');
   const pay = !s ? `Total: ${fmt(o.total)} (se abona al retirar)` : s.method === 'fiado' ? `Total: ${fmt(o.total)} (anotado)` : `Total: ${fmt(o.total)} (ya abonado)`;
   const msg = kind === 'listo'
     ? `¡Hola ${o.name}! Tu encargo N° ${orderNum(o)} ya está listo para retirar en el buffet de ${org}.${!s ? `\nTotal a abonar: ${fmt(o.total)}` : ''}\n¡Gracias!`
@@ -893,7 +945,7 @@ function ticketHTML(sale, t, reprint){
   return `<div class="tk">
     <div class="o">${esc(c.org)}</div><div class="e">${esc(c.eventName)}</div>
     <div class="c">${t.cat === 'mixto' ? 'PEDIDO' : esc(catOf(t.cat).one)}</div>
-    ${t.lines.map((l, ix) => `<div class="it">${c.ticketMode === 'unidad' ? `<span class="n" style="font-size:16pt">${esc(l.name)}</span>` : `<span class="q">${l.qty}</span><span class="n">${esc(l.name)}</span>`}${c.showPrices && !l.courtesy ? `<span class="p">${fmt(l.unit * l.qty)}</span>` : ''}</div>${l.courtesy && !allGift ? '<div class="gift">(CORTESÍA)</div>' : ''}${t.lines.length > 1 && ix < t.lines.length - 1 ? `<div class="meta">N° ${pad(sale.n)}-${t.idx} · Cód. ${t.code}</div>` : ''}`).join('<div class="sep"><span>✂</span></div>')}
+    ${t.lines.map((l, ix) => `<div class="it">${c.ticketMode === 'unidad' ? `<span class="n" style="font-size:16pt">${esc(l.name)}</span>` : `<span class="q">${l.qty}</span><span class="n">${esc(l.name)}</span>`}${l.mods ? `<span class="md">${esc(l.mods)}</span>` : ''}${c.showPrices && !l.courtesy ? `<span class="p">${fmt(l.unit * l.qty)}</span>` : ''}</div>${l.courtesy && !allGift ? '<div class="gift">(CORTESÍA)</div>' : ''}${t.lines.length > 1 && ix < t.lines.length - 1 ? `<div class="meta">N° ${pad(sale.n)}-${t.idx} · Cód. ${t.code}</div>` : ''}`).join('<div class="sep"><span>✂</span></div>')}
     ${allGift ? '<div class="gift">*** CORTESÍA ***</div>' : ''}
     ${c.showKeyword ? `<div class="kw">${esc(c.keyword)}</div>` : ''}
     <div class="num">N° ${pad(sale.n)}-${t.idx} <span style="font-size:9pt">(${t.idx}/${t.of})</span></div>
@@ -1601,7 +1653,7 @@ function pageSales(){
       <input type="search" id="sq" placeholder="Buscar N°, código, nombre, producto o importe" value="${esc(salesFilter)}" style="max-width:340px"></div>
     <p class="help">Para verificar un ticket dudoso: buscá su código de 4 letras. Si no aparece, el ticket no salió de esta caja. También podés buscar por producto (ej: cerveza), por el nombre que anotaste al cobrar o por importe (ej: 5500 o $ 5.500).</p>${resumen}
     ${list.map(s => `<div class="sale ${s.voided ? 'voided' : ''}"><div><div class="sn">N° ${pad(s.n)}</div><div class="muted">${hm(s.ts)}${s.cashier ? '<br>' + esc(s.cashier) : ''}</div></div>
-      <div><div>${s.items.map(i => `${i.qty}× ${esc(i.name)}${i.combo ? ` 🍱 ${esc(i.combo)}` : ''}${i.courtesy ? ' 🎁' : i.combo ? '' : i.promo ? ' 🏷️ (promo)' : i.unit < i.list ? ' (precio esp.)' : ''}`).join(', ')}</div>
+      <div><div>${s.items.map(i => `${i.qty}× ${esc(itemLabel(i))}${i.combo ? ` 🍱 ${esc(i.combo)}` : ''}${i.courtesy ? ' 🎁' : i.combo ? '' : i.promo ? ' 🏷️ (promo)' : i.unit < i.list ? ' (precio esp.)' : ''}`).join(', ')}</div>
         <div class="row" style="margin-top:4px;gap:6px"><b>${fmt(s.total)}</b>
         <span class="badge ${s.voided ? 'void' : s.method === 'mixto' ? (hasFiado(s) && !s.paidAt ? 'fiado' : 'cobrado') : hasFiado(s) && s.paidAt ? 'cobrado' : s.method}">${s.voided ? 'ANULADA' : s.method === 'mixto' ? `Combinado: ${mixText(s)}${hasFiado(s) ? (s.paidAt ? ' (fiado cobrado)' : ' (fiado pendiente)') : ''}` : s.method === 'fiado' ? (s.paidAt ? `Fiado cobrado ${hm(s.paidAt)} (${s.paidMethod === 'qr' ? 'transf.' : 'efectivo'})` : 'Fiado pendiente') : {efectivo:'Efectivo', qr:'Transferencia', cortesia:'Cortesía'}[s.method]}</span>
         ${s.ref ? `<span class="muted">${hasFiado(s) ? '👤' : 'Op:'} ${esc(s.ref)}</span>` : ''}${s.reprints ? `<span class="muted">· reimpresa ${s.reprints}×</span>` : ''}${s.orderId ? `<span class="muted">· 📋 encargo ${(o => o ? orderNum(o) + ' ' + esc(o.name) : '')(S.orders.find(o => o.id === s.orderId))}</span>` : ''}${s.payChanges?.length ? `<span class="muted">· pago corregido (antes: ${s.payChanges.map(c => PAY_LABEL[c.from]).join(', ')})</span>` : ''}
